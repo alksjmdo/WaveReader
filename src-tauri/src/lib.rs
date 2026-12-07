@@ -9,7 +9,7 @@ fn pick_pdf() -> Result<Option<String>, String> {
 }
 
 #[tauri::command]
-fn read_pdf(path: String) -> Result<String, String> {
+async fn read_pdf(path: String) -> Result<String, String> {
     let bytes = std::fs::read(&path).map_err(|e| format!("无法读取文件：{e}"))?;
     let is_pdf = bytes
         .windows(4)
@@ -24,7 +24,6 @@ fn read_pdf(path: String) -> Result<String, String> {
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
-        .plugin(tauri_plugin_opener::init())
         .invoke_handler(tauri::generate_handler![pick_pdf, read_pdf])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

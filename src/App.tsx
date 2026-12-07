@@ -49,13 +49,16 @@ export default function App() {
   const pageRefs = useRef<Map<number, HTMLDivElement>>(new Map());
   const taskRef = useRef<ReturnType<typeof loadPdfFromBase64> | null>(null);
 
-  const writeRecent = useCallback((next: string[]) => {
-    setRecent(next);
-    try {
-      localStorage.setItem(RECENT_KEY, JSON.stringify(next));
-    } catch {
-      /* storage unavailable; keep in-memory only */
-    }
+  const updateRecent = useCallback((updater: (prev: string[]) => string[]) => {
+    setRecent((prev) => {
+      const next = updater(prev);
+      try {
+        localStorage.setItem(RECENT_KEY, JSON.stringify(next));
+      } catch {
+        /* storage unavailable; keep in-memory only */
+      }
+      return next;
+    });
   }, []);
 
   const registerRef = useCallback((pageNumber: number, el: HTMLDivElement | null) => {
@@ -79,15 +82,7 @@ export default function App() {
         setNumPages(loaded.numPages);
         setFilePath(path);
         setPage(1);
-        setRecent((prev) => {
-          const next = [path, ...prev.filter((item) => item !== path)].slice(0, 10);
-          try {
-            localStorage.setItem(RECENT_KEY, JSON.stringify(next));
-          } catch {
-            /* ignore */
-          }
-          return next;
-        });
+        updateRecent((prev) => [path, ...prev.filter((item) => item !== path)].slice(0, 10));
         requestAnimationFrame(() => {
           pageRefs.current.get(1)?.scrollIntoView({ block: "start" });
         });
@@ -97,7 +92,7 @@ export default function App() {
         setLoading(false);
       }
     },
-    [],
+    [updateRecent],
   );
 
   const openDialog = useCallback(async () => {
@@ -111,9 +106,9 @@ export default function App() {
 
   const removeRecent = useCallback(
     (path: string) => {
-      writeRecent(recent.filter((item) => item !== path));
+      updateRecent((prev) => prev.filter((item) => item !== path));
     },
-    [recent, writeRecent],
+    [updateRecent],
   );
 
   useEffect(() => {
@@ -172,6 +167,15 @@ export default function App() {
   const zoomIn = () => setScale((s) => Math.min(MAX_SCALE, +(s + SCALE_STEP).toFixed(2)));
   const zoomOut = () => setScale((s) => Math.max(MIN_SCALE, +(s - SCALE_STEP).toFixed(2)));
 
+  const closeDocument = useCallback(() => {
+    taskRef.current?.destroy().catch(() => {});
+    taskRef.current = null;
+    setDoc(null);
+    setNumPages(0);
+    setFilePath(null);
+    setPage(1);
+  }, []);
+
   const title = filePath ? baseName(filePath) : "WaveReader";
 
   return (
@@ -213,6 +217,10 @@ export default function App() {
             <span className="zoom-label">{Math.round(scale * 100)}%</span>
             <button className="btn" onClick={zoomIn} disabled={scale >= MAX_SCALE} aria-label="放大">
               +
+            </button>
+            <span className="divider" />
+            <button className="btn" onClick={closeDocument}>
+              关闭
             </button>
           </div>
         )}
