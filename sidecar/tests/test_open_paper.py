@@ -32,7 +32,7 @@ def test_open_paper_detects_english_source_language(facade, text_paper):
 def test_open_paper_reports_missing_file(facade, tmp_path):
     import pytest
 
-    from wavreader_sidecar.paper import PaperError
+    from wavreader_sidecar import PaperError
 
     with pytest.raises(PaperError):
         facade.open_paper(str(tmp_path / "missing.pdf"))

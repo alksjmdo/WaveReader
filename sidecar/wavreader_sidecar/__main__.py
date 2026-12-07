@@ -2,7 +2,7 @@ import json
 import sys
 
 from .facade import CoreFacade
-from .rpc import handle_request
+from .rpc import INVALID_REQUEST, PARSE_ERROR, error_response, handle_request
 
 
 def main() -> None:
@@ -14,20 +14,12 @@ def main() -> None:
         try:
             request = json.loads(line)
         except json.JSONDecodeError:
-            response = {
-                "jsonrpc": "2.0",
-                "id": None,
-                "error": {"code": -32700, "message": "JSON 解析失败"},
-            }
+            response = error_response(None, PARSE_ERROR, "JSON 解析失败")
         else:
             if isinstance(request, dict):
                 response = handle_request(facade, request)
             else:
-                response = {
-                    "jsonrpc": "2.0",
-                    "id": None,
-                    "error": {"code": -32600, "message": "无效的请求"},
-                }
+                response = error_response(None, INVALID_REQUEST, "无效的请求")
         sys.stdout.write(json.dumps(response, ensure_ascii=False) + "\n")
         sys.stdout.flush()
 

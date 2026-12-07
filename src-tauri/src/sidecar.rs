@@ -96,6 +96,9 @@ impl Sidecar {
         }
         let response: Value =
             serde_json::from_str(&line).map_err(|e| format!("sidecar 返回无效数据：{e}"))?;
+        if response.get("id").and_then(Value::as_u64) != Some(id) {
+            return Err("sidecar 返回了不匹配的响应".into());
+        }
         if let Some(error) = response.get("error") {
             let message = error
                 .get("message")

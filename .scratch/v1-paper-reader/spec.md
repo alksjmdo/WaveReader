@@ -49,7 +49,7 @@ A local desktop app. The user opens a text-based PDF (**Paper**) and sees it ren
 ## Implementation Decisions
 
 - **Shell**: Tauri (Rust) desktop app; UI rendered through Edge WebView2 with `pdf.js` for both the **Original** and the **Translated Paper**. Rust owns the window, settings persistence, and sidecar lifecycle.
-- **Python sidecar**: a separate Python process using PyMuPDF for extraction and in-place rebuild plus the Translation Engine client, launched lazily on first "生成译文", kept warm for the session, and stopped on exit. Communication is JSON-RPC over stdio or a local port. Packaged with PyInstaller **onedir** and shipped as a Tauri sidecar resource.
+- **Python sidecar**: a separate Python process using PyMuPDF for extraction and in-place rebuild plus the Translation Engine client, launched lazily on the first **Paper** open (to extract **Text Blocks** and report translatability), kept warm for the session, and stopped on exit; it never starts during app launch. Communication is JSON-RPC over stdio or a local port. Packaged with PyInstaller **onedir** and shipped as a Tauri sidecar resource.
 - **Core facade (the seam)**: the Python side exposes a single facade the shell calls:
   - `open_paper(path) -> PaperInfo` — page count, whether text is extractable, detected source language, per-page **Text Block** count.
   - `generate_translation(paper, options) -> TranslationResult` — produces the **Translated Paper** and reports progress, failures, and cache hits.
@@ -63,7 +63,7 @@ A local desktop app. The user opens a text-based PDF (**Paper**) and sees it ren
 - **Settings** (exactly five): Translation Engine (DeepL; LLM placeholder), DeepL key (encrypted at rest via the OS credential store), Target Language, synchronized scrolling on/off, overflow handling (minimum font size vs. clipping).
 - **Compare View**: two continuous-scroll panes; optional scroll synchronization aligned by page index; a shared page-jump control.
 - **Data**: local only; no accounts, no cloud, no telemetry.
-- **Startup performance**: native Rust launch path; Python sidecar and its heavy imports load only when translation begins.
+- **Startup performance**: native Rust launch path; the Python sidecar and its heavy imports load lazily on the first **Paper** open (extraction) or first translation, never during app launch.
 
 ## Testing Decisions
 

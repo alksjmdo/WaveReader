@@ -4,6 +4,26 @@ from typing import Any, Dict
 from .facade import CoreFacade
 from .paper import PaperError
 
+PARSE_ERROR = -32700
+INVALID_REQUEST = -32600
+METHOD_NOT_FOUND = -32601
+INVALID_PARAMS = -32602
+INTERNAL_ERROR = -32603
+PAPER_ERROR = -32000
+
+
+def error_response(request_id: Any, code: int, message: str) -> Dict[str, Any]:
+    return {
+        "jsonrpc": "2.0",
+        "id": request_id,
+        "error": {"code": code, "message": message},
+    }
+
+
+def _result_response(request_id: Any, result: Any) -> Dict[str, Any]:
+    payload = asdict(result) if is_dataclass(result) else result
+    return {"jsonrpc": "2.0", "id": request_id, "result": payload}
+
 
 class RpcError(Exception):
     def __init__(self, code: int, message: str) -> None:
@@ -12,24 +32,16 @@ class RpcError(Exception):
         self.message = message
 
     def response(self, request_id: Any) -> Dict[str, Any]:
-        return {
-            "jsonrpc": "2.0",
-            "id": request_id,
-            "error": {"code": self.code, "message": self.message},
-        }
-
-
-def _to_jsonable(value: Any) -> Any:
-    return asdict(value) if is_dataclass(value) else value
+        return error_response(request_id, self.code, self.message)
 
 
 def _dispatch(facade: CoreFacade, method: str, params: Dict[str, Any]) -> Any:
     if method == "open_paper":
         path = params.get("path")
         if not isinstance(path, str) or not path:
-            raise RpcError(-32602, "缺少 path 参数")
+            raise RpcError(INVALID_PARAMS, "缺少 path 参数")
         return facade.open_paper(path)
-    raise RpcError(-32601, f"未知方法：{method}")
+    raise RpcError(METHOD_NOT_FOUND, f"未知方法：{method}")
 
 
 def handle_request(facade: CoreFacade, request: Dict[str, Any]) -> Dict[str, Any]:
@@ -38,14 +50,14 @@ def handle_request(facade: CoreFacade, request: Dict[str, Any]) -> Dict[str, Any
     params = request.get("params") or {}
     try:
         if not isinstance(method, str):
-            raise RpcError(-32600, "无效的请求")
+            raise RpcError(INVALID_REQUEST, "无效的请求")
         if not isinstance(params, dict):
-            raise RpcError(-32602, "参数必须是对象")
+            raise RpcError(INVALID_PARAMS, "参数必须是对象")
         result = _dispatch(facade, method, params)
     except RpcError as exc:
         return exc.response(request_id)
     except PaperError as exc:
-        return RpcError(-32000, str(exc)).response(request_id)
+        return error_response(request_id, PAPER_ERROR, str(exc))
     except Exception as exc:
-        return RpcError(-32603, f"内部错误：{exc}").response(request_id)
-    return {"jsonrpc": "2.0", "id": request_id, "result": _to_jsonable(result)}
+        return error_response(request_id, INTERNAL_ERROR, f"内部错误：{exc}")
+    return _result_response(request_id, result)
