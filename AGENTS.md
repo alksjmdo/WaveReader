@@ -1,5 +1,9 @@
 # WaveReader
 
+## 语言
+
+所有回答、说明和面向用户的文字一律使用中文。
+
 ## Agent skills
 
 ### Issue tracker
