@@ -45,35 +45,35 @@ fn config_dir(app: &tauri::AppHandle) -> Result<std::path::PathBuf, String> {
         .map_err(|e| format!("无法定位配置目录：{e}"))
 }
 
+fn settings_view(current: &settings::Settings) -> SettingsView {
+    SettingsView {
+        engine: current.engine.clone(),
+        target_language: current.target_language.clone(),
+        has_deepl_key: settings::has_deepl_key(),
+    }
+}
+
 #[tauri::command]
 fn get_settings(app: tauri::AppHandle) -> Result<SettingsView, String> {
     let dir = config_dir(&app)?;
     let current = settings::load_settings(&dir);
-    Ok(SettingsView {
-        engine: current.engine,
-        target_language: current.target_language,
-        has_deepl_key: settings::has_deepl_key(),
-    })
+    Ok(settings_view(&current))
 }
 
 #[tauri::command]
 fn save_settings(app: tauri::AppHandle, input: SaveSettingsInput) -> Result<SettingsView, String> {
     let dir = config_dir(&app)?;
-    let current = settings::Settings {
+    let next = settings::Settings {
         engine: input.engine,
         target_language: input.target_language,
     };
-    settings::save_settings(&dir, &current)?;
+    settings::save_settings(&dir, &next)?;
     if let Some(key) = input.deepl_key {
         if !key.trim().is_empty() {
             settings::set_deepl_key(key.trim())?;
         }
     }
-    Ok(SettingsView {
-        engine: current.engine,
-        target_language: current.target_language,
-        has_deepl_key: settings::has_deepl_key(),
-    })
+    Ok(settings_view(&next))
 }
 
 #[tauri::command]

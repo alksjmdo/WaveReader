@@ -38,6 +38,10 @@ def default_transport(
         return exc.code, exc.read()
 
 
+def _network_error(exc: OSError) -> str:
+    return f"网络错误：{getattr(exc, 'reason', exc)}"
+
+
 def _error_message(status: int) -> str:
     if status in (401, 403):
         return "DeepL 密钥无效或无权限，请检查后重试"
@@ -61,9 +65,12 @@ class DeepLEngine:
         self._transport = transport or default_transport
 
     def test_connection(self) -> ConnectionResult:
-        status, body = self._transport(
-            "GET", f"{self._host()}/v2/usage", self._headers(), None
-        )
+        try:
+            status, body = self._transport(
+                "GET", f"{self._host()}/v2/usage", self._headers(), None
+            )
+        except OSError as exc:
+            return ConnectionResult(False, _network_error(exc))
         if status != 200:
             return ConnectionResult(False, _error_message(status))
         try:
@@ -78,12 +85,15 @@ class DeepLEngine:
         payload = {"text": [text], "target_lang": target_language_code(target_language)}
         if source_language and source_language not in ("auto", "unknown"):
             payload["source_lang"] = source_language.upper()
-        status, body = self._transport(
-            "POST",
-            f"{self._host()}/v2/translate",
-            self._headers(),
-            json.dumps(payload).encode("utf-8"),
-        )
+        try:
+            status, body = self._transport(
+                "POST",
+                f"{self._host()}/v2/translate",
+                self._headers(),
+                json.dumps(payload).encode("utf-8"),
+            )
+        except OSError as exc:
+            raise DeepLError(_network_error(exc)) from exc
         if status != 200:
             raise DeepLError(_error_message(status))
         try:

@@ -50,11 +50,13 @@ pub fn save_settings(dir: &Path, settings: &Settings) -> Result<(), String> {
     fs::write(dir.join("settings.json"), raw).map_err(|e| format!("无法保存设置：{e}"))
 }
 
-pub fn deepl_key() -> Option<String> {
+fn credential_entry() -> Result<keyring::Entry, String> {
     keyring::Entry::new(KEYRING_SERVICE, KEYRING_USER)
-        .ok()?
-        .get_password()
-        .ok()
+        .map_err(|e| format!("无法访问系统凭据库：{e}"))
+}
+
+pub fn deepl_key() -> Option<String> {
+    credential_entry().ok()?.get_password().ok()
 }
 
 pub fn has_deepl_key() -> bool {
@@ -62,8 +64,7 @@ pub fn has_deepl_key() -> bool {
 }
 
 pub fn set_deepl_key(key: &str) -> Result<(), String> {
-    let entry = keyring::Entry::new(KEYRING_SERVICE, KEYRING_USER)
-        .map_err(|e| format!("无法访问系统凭据库：{e}"))?;
+    let entry = credential_entry()?;
     if key.is_empty() {
         entry
             .delete_credential()

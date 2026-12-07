@@ -1,4 +1,5 @@
 import json
+import urllib.error
 
 import pytest
 
@@ -88,3 +89,27 @@ def test_translate_rejects_unsupported_target_language():
 
     with pytest.raises(DeepLError):
         engine.translate("Hello", "xx", "auto")
+
+
+def test_test_connection_reports_network_failure():
+    def transport(method, url, headers, body):
+        raise urllib.error.URLError("no route to host")
+
+    engine = DeepLEngine("secret", transport=transport)
+
+    result = engine.test_connection()
+
+    assert result.ok is False
+    assert "网络" in result.detail
+
+
+def test_translate_reports_network_failure():
+    def transport(method, url, headers, body):
+        raise urllib.error.URLError("no route to host")
+
+    engine = DeepLEngine("secret", transport=transport)
+
+    with pytest.raises(DeepLError) as excinfo:
+        engine.translate("Hello", "zh-CN", "auto")
+
+    assert "网络" in str(excinfo.value)
