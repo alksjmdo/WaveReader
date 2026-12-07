@@ -1,0 +1,280 @@
+import { useCallback, useEffect, useRef, useState } from "react";
+import { invoke } from "@tauri-apps/api/core";
+import { getCurrentWebview } from "@tauri-apps/api/webview";
+import type { PDFDocumentProxy } from "pdfjs-dist";
+import { loadPdfFromBase64 } from "./lib/pdf";
+import { PdfPage } from "./components/PdfPage";
+import "./App.css";
+
+const RECENT_KEY = "wavreader.recent";
+const MIN_SCALE = 0.5;
+const MAX_SCALE = 3;
+const SCALE_STEP = 0.15;
+
+function loadRecent(): string[] {
+  try {
+    const raw = localStorage.getItem(RECENT_KEY);
+    const parsed = raw ? JSON.parse(raw) : [];
+    return Array.isArray(parsed)
+      ? parsed.filter((item): item is string => typeof item === "string")
+      : [];
+  } catch {
+    return [];
+  }
+}
+
+function baseName(path: string): string {
+  const parts = path.split(/[\\/]/);
+  return parts[parts.length - 1] || path;
+}
+
+function errorMessage(error: unknown): string {
+  if (typeof error === "string") return error;
+  if (error instanceof Error) return error.message;
+  return String(error);
+}
+
+export default function App() {
+  const [doc, setDoc] = useState<PDFDocumentProxy | null>(null);
+  const [numPages, setNumPages] = useState(0);
+  const [filePath, setFilePath] = useState<string | null>(null);
+  const [page, setPage] = useState(1);
+  const [scale, setScale] = useState(1);
+  const [error, setError] = useState<string | null>(null);
+  const [loading, setLoading] = useState(false);
+  const [recent, setRecent] = useState<string[]>(loadRecent);
+  const [dragActive, setDragActive] = useState(false);
+
+  const scrollRef = useRef<HTMLDivElement>(null);
+  const pageRefs = useRef<Map<number, HTMLDivElement>>(new Map());
+  const taskRef = useRef<ReturnType<typeof loadPdfFromBase64> | null>(null);
+
+  const writeRecent = useCallback((next: string[]) => {
+    setRecent(next);
+    try {
+      localStorage.setItem(RECENT_KEY, JSON.stringify(next));
+    } catch {
+      /* storage unavailable; keep in-memory only */
+    }
+  }, []);
+
+  const registerRef = useCallback((pageNumber: number, el: HTMLDivElement | null) => {
+    if (el) pageRefs.current.set(pageNumber, el);
+    else pageRefs.current.delete(pageNumber);
+  }, []);
+
+  const loadFromPath = useCallback(
+    async (path: string) => {
+      setLoading(true);
+      setError(null);
+      try {
+        const base64 = await invoke<string>("read_pdf", { path });
+        const task = loadPdfFromBase64(base64);
+        const loaded = await task.promise;
+        if (taskRef.current) {
+          taskRef.current.destroy().catch(() => {});
+        }
+        taskRef.current = task;
+        setDoc(loaded);
+        setNumPages(loaded.numPages);
+        setFilePath(path);
+        setPage(1);
+        setRecent((prev) => {
+          const next = [path, ...prev.filter((item) => item !== path)].slice(0, 10);
+          try {
+            localStorage.setItem(RECENT_KEY, JSON.stringify(next));
+          } catch {
+            /* ignore */
+          }
+          return next;
+        });
+        requestAnimationFrame(() => {
+          pageRefs.current.get(1)?.scrollIntoView({ block: "start" });
+        });
+      } catch (e) {
+        setError(errorMessage(e));
+      } finally {
+        setLoading(false);
+      }
+    },
+    [],
+  );
+
+  const openDialog = useCallback(async () => {
+    try {
+      const path = await invoke<string | null>("pick_pdf");
+      if (path) await loadFromPath(path);
+    } catch (e) {
+      setError(errorMessage(e));
+    }
+  }, [loadFromPath]);
+
+  const removeRecent = useCallback(
+    (path: string) => {
+      writeRecent(recent.filter((item) => item !== path));
+    },
+    [recent, writeRecent],
+  );
+
+  useEffect(() => {
+    let unlisten: (() => void) | undefined;
+    let disposed = false;
+    getCurrentWebview()
+      .onDragDropEvent((event) => {
+        const payload = event.payload;
+        if (payload.type === "enter" || payload.type === "over") {
+          setDragActive(true);
+        } else if (payload.type === "leave") {
+          setDragActive(false);
+        } else if (payload.type === "drop") {
+          setDragActive(false);
+          const path = payload.paths[0];
+          if (path) void loadFromPath(path);
+        }
+      })
+      .then((fn) => {
+        if (disposed) fn();
+        else unlisten = fn;
+      })
+      .catch(() => {});
+    return () => {
+      disposed = true;
+      unlisten?.();
+    };
+  }, [loadFromPath]);
+
+  useEffect(() => {
+    return () => {
+      taskRef.current?.destroy().catch(() => {});
+    };
+  }, []);
+
+  const goToPage = useCallback(
+    (target: number) => {
+      const clamped = Math.min(Math.max(1, Math.trunc(target)), numPages || 1);
+      setPage(clamped);
+      pageRefs.current.get(clamped)?.scrollIntoView({ block: "start", behavior: "smooth" });
+    },
+    [numPages],
+  );
+
+  const onScroll = useCallback(() => {
+    const container = scrollRef.current;
+    if (!container || numPages === 0) return;
+    const top = container.getBoundingClientRect().top + 8;
+    let current = 1;
+    pageRefs.current.forEach((el, n) => {
+      if (el.getBoundingClientRect().top <= top) current = Math.max(current, n);
+    });
+    setPage(current);
+  }, [numPages]);
+
+  const zoomIn = () => setScale((s) => Math.min(MAX_SCALE, +(s + SCALE_STEP).toFixed(2)));
+  const zoomOut = () => setScale((s) => Math.max(MIN_SCALE, +(s - SCALE_STEP).toFixed(2)));
+
+  const title = filePath ? baseName(filePath) : "WaveReader";
+
+  return (
+    <div className="app">
+      <header className="toolbar">
+        <button className="btn primary" onClick={openDialog}>
+          打开 PDF
+        </button>
+        <span className="file-name" title={filePath ?? undefined}>
+          {title}
+        </span>
+
+        {doc && (
+          <div className="nav">
+            <button className="btn" onClick={() => goToPage(page - 1)} disabled={page <= 1}>
+              上一页
+            </button>
+            <input
+              className="page-input"
+              type="number"
+              min={1}
+              max={numPages}
+              value={page}
+              onChange={(e) => goToPage(Number(e.target.value))}
+              aria-label="页码"
+            />
+            <span className="page-total">/ {numPages}</span>
+            <button
+              className="btn"
+              onClick={() => goToPage(page + 1)}
+              disabled={page >= numPages}
+            >
+              下一页
+            </button>
+            <span className="divider" />
+            <button className="btn" onClick={zoomOut} disabled={scale <= MIN_SCALE} aria-label="缩小">
+              −
+            </button>
+            <span className="zoom-label">{Math.round(scale * 100)}%</span>
+            <button className="btn" onClick={zoomIn} disabled={scale >= MAX_SCALE} aria-label="放大">
+              +
+            </button>
+          </div>
+        )}
+      </header>
+
+      {error && (
+        <div className="banner error" role="alert">
+          <span>{error}</span>
+          <button className="banner-close" onClick={() => setError(null)} aria-label="关闭">
+            ×
+          </button>
+        </div>
+      )}
+      {loading && <div className="banner info">正在打开…</div>}
+
+      <main className="reader">
+        {!doc ? (
+          <div className={"empty-state" + (dragActive ? " drag" : "")}>
+            <h1>WaveReader</h1>
+            <p>打开一个文本型 PDF 论文开始阅读</p>
+            <button className="btn primary large" onClick={openDialog}>
+              选择 PDF
+            </button>
+            <p className="hint">或把 PDF 拖进窗口</p>
+
+            {recent.length > 0 && (
+              <div className="recent">
+                <h2>最近打开</h2>
+                <ul>
+                  {recent.map((path) => (
+                    <li key={path}>
+                      <button className="recent-item" title={path} onClick={() => loadFromPath(path)}>
+                        {baseName(path)}
+                      </button>
+                      <button
+                        className="recent-remove"
+                        title="移除"
+                        onClick={() => removeRecent(path)}
+                        aria-label="移除"
+                      >
+                        ×
+                      </button>
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            )}
+          </div>
+        ) : (
+          <div className={"pdf-scroll" + (dragActive ? " drag" : "")} ref={scrollRef} onScroll={onScroll}>
+            {Array.from({ length: numPages }, (_, i) => (
+              <PdfPage
+                key={i + 1}
+                doc={doc}
+                pageNumber={i + 1}
+                scale={scale}
+                registerRef={registerRef}
+              />
+            ))}
+          </div>
+        )}
+      </main>
+    </div>
+  );
+}
