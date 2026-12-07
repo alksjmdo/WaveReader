@@ -3,6 +3,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
 import type { PDFDocumentProxy } from "pdfjs-dist";
 import { loadPdfFromBase64 } from "./lib/pdf";
+import { languageName, openPaper, totalTextBlocks, type PaperInfo } from "./lib/paper";
 import { PdfPage } from "./components/PdfPage";
 import "./App.css";
 
@@ -44,10 +45,13 @@ export default function App() {
   const [loading, setLoading] = useState(false);
   const [recent, setRecent] = useState<string[]>(loadRecent);
   const [dragActive, setDragActive] = useState(false);
+  const [paperInfo, setPaperInfo] = useState<PaperInfo | null>(null);
+  const [analysisError, setAnalysisError] = useState<string | null>(null);
 
   const scrollRef = useRef<HTMLDivElement>(null);
   const pageRefs = useRef<Map<number, HTMLDivElement>>(new Map());
   const taskRef = useRef<ReturnType<typeof loadPdfFromBase64> | null>(null);
+  const analysisSeq = useRef(0);
 
   const updateRecent = useCallback((updater: (prev: string[]) => string[]) => {
     setRecent((prev) => {
@@ -68,8 +72,11 @@ export default function App() {
 
   const loadFromPath = useCallback(
     async (path: string) => {
+      const seq = ++analysisSeq.current;
       setLoading(true);
       setError(null);
+      setPaperInfo(null);
+      setAnalysisError(null);
       try {
         const base64 = await invoke<string>("read_pdf", { path });
         const task = loadPdfFromBase64(base64);
@@ -86,6 +93,13 @@ export default function App() {
         requestAnimationFrame(() => {
           pageRefs.current.get(1)?.scrollIntoView({ block: "start" });
         });
+        openPaper(path)
+          .then((info) => {
+            if (analysisSeq.current === seq) setPaperInfo(info);
+          })
+          .catch((e) => {
+            if (analysisSeq.current === seq) setAnalysisError(errorMessage(e));
+          });
       } catch (e) {
         setError(errorMessage(e));
       } finally {
@@ -168,15 +182,40 @@ export default function App() {
   const zoomOut = () => setScale((s) => Math.max(MIN_SCALE, +(s - SCALE_STEP).toFixed(2)));
 
   const closeDocument = useCallback(() => {
+    analysisSeq.current += 1;
     taskRef.current?.destroy().catch(() => {});
     taskRef.current = null;
     setDoc(null);
     setNumPages(0);
     setFilePath(null);
     setPage(1);
+    setPaperInfo(null);
+    setAnalysisError(null);
   }, []);
 
   const title = filePath ? baseName(filePath) : "WaveReader";
+
+  const paperStatus = (() => {
+    if (!doc) return null;
+    if (analysisError) {
+      return (
+        <span className="paper-badge error" title={analysisError}>
+          文本分析失败
+        </span>
+      );
+    }
+    if (!paperInfo) {
+      return <span className="paper-badge pending">文本分析中…</span>;
+    }
+    if (!paperInfo.text_extractable) {
+      return <span className="paper-badge scanned">扫描件 · 无法翻译</span>;
+    }
+    return (
+      <span className="paper-badge ok">
+        可翻译 · {languageName(paperInfo.source_language)} · {totalTextBlocks(paperInfo)} 段
+      </span>
+    );
+  })();
 
   return (
     <div className="app">
@@ -187,6 +226,8 @@ export default function App() {
         <span className="file-name" title={filePath ?? undefined}>
           {title}
         </span>
+
+        {paperStatus}
 
         {doc && (
           <div className="nav">

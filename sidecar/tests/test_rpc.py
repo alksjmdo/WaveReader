@@ -1,0 +1,39 @@
+from wavreader_sidecar import CoreFacade
+from wavreader_sidecar.engines import StubEngine
+from wavreader_sidecar.rpc import handle_request
+
+
+def test_rpc_open_paper_returns_serializable_result(text_paper):
+    facade = CoreFacade(StubEngine())
+
+    response = handle_request(
+        facade,
+        {"jsonrpc": "2.0", "id": 1, "method": "open_paper", "params": {"path": text_paper}},
+    )
+
+    assert response["id"] == 1
+    assert response["result"]["page_count"] == 2
+    assert [page["text_block_count"] for page in response["result"]["pages"]] == [2, 1]
+
+
+def test_rpc_unknown_method_reports_error(facade):
+    response = handle_request(
+        facade, {"jsonrpc": "2.0", "id": 7, "method": "does_not_exist", "params": {}}
+    )
+
+    assert response["id"] == 7
+    assert response["error"]["code"] == -32601
+
+
+def test_rpc_missing_file_reports_error(facade, tmp_path):
+    response = handle_request(
+        facade,
+        {
+            "jsonrpc": "2.0",
+            "id": 8,
+            "method": "open_paper",
+            "params": {"path": str(tmp_path / "missing.pdf")},
+        },
+    )
+
+    assert response["error"]["code"] == -32000
