@@ -5,6 +5,7 @@ import type { PDFDocumentProxy } from "pdfjs-dist";
 import { loadPdfFromBase64 } from "./lib/pdf";
 import { languageName, openPaper, totalTextBlocks, type PaperInfo } from "./lib/paper";
 import { PdfPage } from "./components/PdfPage";
+import { SettingsPanel } from "./components/SettingsPanel";
 import "./App.css";
 
 const RECENT_KEY = "wavreader.recent";
@@ -47,6 +48,7 @@ export default function App() {
   const [dragActive, setDragActive] = useState(false);
   const [paperInfo, setPaperInfo] = useState<PaperInfo | null>(null);
   const [analysisError, setAnalysisError] = useState<string | null>(null);
+  const [settingsOpen, setSettingsOpen] = useState(false);
 
   const scrollRef = useRef<HTMLDivElement>(null);
   const pageRefs = useRef<Map<number, HTMLDivElement>>(new Map());
@@ -223,6 +225,9 @@ export default function App() {
         <button className="btn primary" onClick={openDialog}>
           打开 PDF
         </button>
+        <button className="btn" onClick={() => setSettingsOpen(true)}>
+          设置
+        </button>
         <span className="file-name" title={filePath ?? undefined}>
           {title}
         </span>
@@ -324,6 +329,13 @@ export default function App() {
           </div>
         )}
       </main>
+
+      {settingsOpen && (
+        <SettingsPanel
+          onClose={() => setSettingsOpen(false)}
+          sourceLanguage={doc ? paperInfo?.source_language : undefined}
+        />
+      )}
     </div>
   );
 }

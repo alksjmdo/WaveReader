@@ -41,6 +41,14 @@ def _dispatch(facade: CoreFacade, method: str, params: Dict[str, Any]) -> Any:
         if not isinstance(path, str) or not path:
             raise RpcError(INVALID_PARAMS, "缺少 path 参数")
         return facade.open_paper(path)
+    if method == "test_connection":
+        engine = params.get("engine", "deepl")
+        key = params.get("key")
+        if not isinstance(engine, str):
+            raise RpcError(INVALID_PARAMS, "engine 必须是字符串")
+        if not isinstance(key, str):
+            raise RpcError(INVALID_PARAMS, "缺少 key 参数")
+        return facade.test_connection(engine, key)
     raise RpcError(METHOD_NOT_FOUND, f"未知方法：{method}")
 
 

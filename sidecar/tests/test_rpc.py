@@ -16,6 +16,20 @@ def test_rpc_open_paper_returns_serializable_result(text_paper):
     assert [page["text_block_count"] for page in response["result"]["pages"]] == [2, 1]
 
 
+def test_rpc_test_connection_returns_connection_result(facade):
+    response = handle_request(
+        facade,
+        {
+            "jsonrpc": "2.0",
+            "id": 3,
+            "method": "test_connection",
+            "params": {"engine": "deepl", "key": "secret"},
+        },
+    )
+
+    assert response["result"] == {"ok": True, "detail": "stub 连接正常"}
+
+
 def test_rpc_unknown_method_reports_error(facade):
     response = handle_request(
         facade, {"jsonrpc": "2.0", "id": 7, "method": "does_not_exist", "params": {}}
