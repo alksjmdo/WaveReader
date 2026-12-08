@@ -4,7 +4,6 @@ import { PdfPage } from "./PdfPage";
 
 type Props = {
   doc: PDFDocumentProxy;
-  numPages: number;
   scale: number;
   scrollRef: RefObject<HTMLDivElement | null>;
   registerRef: (pageNumber: number, el: HTMLDivElement | null) => void;
@@ -14,7 +13,6 @@ type Props = {
 
 export function PdfPane({
   doc,
-  numPages,
   scale,
   scrollRef,
   registerRef,
@@ -27,7 +25,7 @@ export function PdfPane({
       ref={scrollRef}
       onScroll={onScroll}
     >
-      {Array.from({ length: numPages }, (_, i) => (
+      {Array.from({ length: doc.numPages }, (_, i) => (
         <PdfPage
           key={i + 1}
           doc={doc}
