@@ -1,26 +1,38 @@
 use std::io::{BufRead, BufReader, Write};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
 use std::sync::{Arc, Mutex};
 
 use serde_json::Value;
 
-pub struct SidecarState(Arc<Mutex<Option<Sidecar>>>);
+pub struct SidecarState {
+    inner: Arc<Mutex<Option<Sidecar>>>,
+    binary: Option<PathBuf>,
+}
 
 #[derive(Clone)]
-pub struct SidecarHandle(Arc<Mutex<Option<Sidecar>>>);
+pub struct SidecarHandle {
+    inner: Arc<Mutex<Option<Sidecar>>>,
+    binary: Option<PathBuf>,
+}
 
 impl SidecarState {
-    pub fn new() -> Self {
-        Self(Arc::new(Mutex::new(None)))
+    pub fn new(binary: Option<PathBuf>) -> Self {
+        Self {
+            inner: Arc::new(Mutex::new(None)),
+            binary,
+        }
     }
 
     pub fn handle(&self) -> SidecarHandle {
-        SidecarHandle(self.0.clone())
+        SidecarHandle {
+            inner: self.inner.clone(),
+            binary: self.binary.clone(),
+        }
     }
 
     pub fn shutdown(&self) {
-        if let Ok(mut guard) = self.0.lock() {
+        if let Ok(mut guard) = self.inner.lock() {
             guard.take();
         }
     }
@@ -37,9 +49,12 @@ impl SidecarHandle {
         params: Value,
         mut on_notification: F,
     ) -> Result<Value, String> {
-        let mut guard = self.0.lock().map_err(|_| "sidecar 状态已损坏".to_string())?;
+        let mut guard = self
+            .inner
+            .lock()
+            .map_err(|_| "sidecar 状态已损坏".to_string())?;
         if guard.is_none() {
-            *guard = Some(Sidecar::spawn()?);
+            *guard = Some(Sidecar::spawn(self.binary.as_deref())?);
         }
         let sidecar = guard.as_mut().ok_or("sidecar 未初始化")?;
         sidecar.call_with(method, params, &mut on_notification)
@@ -48,7 +63,7 @@ impl SidecarHandle {
 
 impl Default for SidecarState {
     fn default() -> Self {
-        Self::new()
+        Self::new(None)
     }
 }
 
@@ -60,8 +75,8 @@ struct Sidecar {
 }
 
 impl Sidecar {
-    fn spawn() -> Result<Self, String> {
-        let mut command = build_command()?;
+    fn spawn(binary: Option<&Path>) -> Result<Self, String> {
+        let mut command = build_command(binary)?;
         command
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
@@ -143,7 +158,12 @@ impl Drop for Sidecar {
     }
 }
 
-fn build_command() -> Result<Command, String> {
+fn build_command(binary: Option<&Path>) -> Result<Command, String> {
+    if let Some(bin) = binary {
+        if bin.exists() {
+            return Ok(Command::new(bin));
+        }
+    }
     if let Ok(bin) = std::env::var("WAVREADER_SIDECAR_BIN") {
         return Ok(Command::new(bin));
     }

@@ -31,6 +31,7 @@ target/
 src-tauri/gen/
 # Built sidecar binaries are generated artifacts
 src-tauri/binaries/
+src-tauri/sidecar-dist/
 
 # ---- Node / web frontend ----
 node_modules/

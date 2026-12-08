@@ -214,10 +214,29 @@ async fn export_translated_paper(
     Ok(Some(destination_string))
 }
 
+fn packaged_sidecar(app: &tauri::App) -> Option<std::path::PathBuf> {
+    let name = if cfg!(windows) {
+        "wavreader-sidecar.exe"
+    } else {
+        "wavreader-sidecar"
+    };
+    let path = app
+        .path()
+        .resolve(
+            format!("sidecar-dist/wavreader-sidecar/{name}"),
+            tauri::path::BaseDirectory::Resource,
+        )
+        .ok()?;
+    path.exists().then_some(path)
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     let app = tauri::Builder::default()
-        .manage(SidecarState::new())
+        .setup(|app| {
+            app.manage(SidecarState::new(packaged_sidecar(app)));
+            Ok(())
+        })
         .invoke_handler(tauri::generate_handler![
             pick_pdf,
             read_pdf,
