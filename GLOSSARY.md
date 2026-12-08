@@ -21,8 +21,12 @@ A generated PDF that keeps a Paper's layout and images while replacing each Text
 _Avoid_: Translation file, output PDF
 
 **Translation Engine**:
-An external service that turns Text Blocks into Target Language text (DeepL first; an LLM option later).
-_Avoid_: Translator, model
+A component that turns Text Blocks into Target Language text. v1 ships DeepL (cloud service) and Argos (local, offline model); an LLM option is planned.
+_Avoid_: Translator, model (for the engine itself)
+
+**Offline Model**:
+A translation model bundled with the app and run locally by a Translation Engine with no network access. v1 bundles the Argos English→简体中文 model.
+_Avoid_: local service, model package
 
 **Target Language**:
 The language Text Blocks are translated into.
