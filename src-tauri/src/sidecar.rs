@@ -161,11 +161,19 @@ impl Drop for Sidecar {
 fn build_command(binary: Option<&Path>) -> Result<Command, String> {
     if let Some(bin) = binary {
         if bin.exists() {
-            return Ok(Command::new(bin));
+            let mut command = Command::new(bin);
+            command
+                .env("PYTHONUTF8", "1")
+                .env("PYTHONIOENCODING", "utf-8");
+            return Ok(command);
         }
     }
     if let Ok(bin) = std::env::var("WAVREADER_SIDECAR_BIN") {
-        return Ok(Command::new(bin));
+        let mut command = Command::new(bin);
+        command
+            .env("PYTHONUTF8", "1")
+            .env("PYTHONIOENCODING", "utf-8");
+        return Ok(command);
     }
     let (python, dir) = resolve_python()?;
     let mut command = Command::new(python);
