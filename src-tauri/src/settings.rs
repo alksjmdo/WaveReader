@@ -46,6 +46,14 @@ pub struct SaveSettingsInput {
     pub deepl_key: Option<String>,
 }
 
+pub fn normalize_target_language(engine: &str, target_language: &str) -> String {
+    if engine == "argos" {
+        "zh-CN".to_string()
+    } else {
+        target_language.to_string()
+    }
+}
+
 pub fn load_settings(dir: &Path) -> Settings {
     let raw = match fs::read_to_string(dir.join("settings.json")) {
         Ok(raw) => raw,
@@ -112,5 +120,16 @@ mod tests {
         let raw = serde_json::to_string(&settings).unwrap();
         let back: Settings = serde_json::from_str(&raw).unwrap();
         assert!(!back.sync_scroll);
+    }
+
+    #[test]
+    fn argos_forces_simplified_chinese_target() {
+        assert_eq!(normalize_target_language("argos", "ja"), "zh-CN");
+        assert_eq!(normalize_target_language("argos", "zh-CN"), "zh-CN");
+    }
+
+    #[test]
+    fn deepl_keeps_requested_target() {
+        assert_eq!(normalize_target_language("deepl", "ja"), "ja");
     }
 }

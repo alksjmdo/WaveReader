@@ -2,7 +2,9 @@ mod export;
 mod settings;
 mod sidecar;
 
-use base64::{engine::general_purpose::STANDARD, Engine as _};
+use std::path::PathBuf;
+
+use base64::{Engine as _, engine::general_purpose::STANDARD};
 use serde_json::Value;
 use tauri::{Emitter, Manager, State};
 
@@ -20,10 +22,7 @@ fn pick_pdf() -> Result<Option<String>, String> {
 #[tauri::command]
 async fn read_pdf(path: String) -> Result<String, String> {
     let bytes = std::fs::read(&path).map_err(|e| format!("无法读取文件：{e}"))?;
-    let is_pdf = bytes
-        .windows(4)
-        .take(1024)
-        .any(|window| window == b"%PDF");
+    let is_pdf = bytes.windows(4).take(1024).any(|window| window == b"%PDF");
     if !is_pdf {
         return Err("该文件不是有效的 PDF".into());
     }
@@ -54,6 +53,32 @@ fn translation_cache_dir(app: &tauri::AppHandle) -> Result<std::path::PathBuf, S
     Ok(dir.join("translations"))
 }
 
+const ARGOS_ARCHIVE: &str = "argos-models/translate-en_zh-1_9.argosmodel";
+
+fn argos_archive(app: &tauri::AppHandle) -> Result<PathBuf, String> {
+    if let Ok(path) = app
+        .path()
+        .resolve(ARGOS_ARCHIVE, tauri::path::BaseDirectory::Resource)
+    {
+        if path.exists() {
+            return Ok(path);
+        }
+    }
+    let dev = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join(ARGOS_ARCHIVE);
+    if dev.exists() {
+        return Ok(dev);
+    }
+    Err("安装包中缺少离线翻译模型，请重新安装 WaveReader".into())
+}
+
+fn argos_model_dir(app: &tauri::AppHandle) -> Result<PathBuf, String> {
+    let dir = app
+        .path()
+        .app_data_dir()
+        .map_err(|e| format!("无法定位应用数据目录：{e}"))?;
+    Ok(dir.join("argos").join("en_zh").join("1.9"))
+}
+
 fn settings_view(current: &settings::Settings) -> SettingsView {
     SettingsView {
         engine: current.engine.clone(),
@@ -73,9 +98,11 @@ fn get_settings(app: tauri::AppHandle) -> Result<SettingsView, String> {
 #[tauri::command]
 fn save_settings(app: tauri::AppHandle, input: SaveSettingsInput) -> Result<SettingsView, String> {
     let dir = config_dir(&app)?;
+    let target_language =
+        settings::normalize_target_language(&input.engine, &input.target_language);
     let next = settings::Settings {
         engine: input.engine,
-        target_language: input.target_language,
+        target_language,
         sync_scroll: input.sync_scroll,
     };
     settings::save_settings(&dir, &next)?;
@@ -93,10 +120,36 @@ fn clear_deepl_key() -> Result<(), String> {
 }
 
 #[tauri::command]
-async fn test_deepl_connection(
+async fn test_engine_connection(
+    app: tauri::AppHandle,
     state: State<'_, SidecarState>,
+    engine: String,
     key: Option<String>,
 ) -> Result<Value, String> {
+    if engine == "argos" {
+        let archive = argos_archive(&app)?.to_string_lossy().to_string();
+        let model_dir = argos_model_dir(&app)?.to_string_lossy().to_string();
+        let handle = state.handle();
+        return tauri::async_runtime::spawn_blocking(move || {
+            handle.call(
+                "ensure_argos_model",
+                serde_json::json!({ "archive": archive, "model_dir": model_dir }),
+            )?;
+            handle.call(
+                "test_connection",
+                serde_json::json!({
+                    "engine": "argos",
+                    "key": "",
+                    "model_dir": model_dir,
+                }),
+            )
+        })
+        .await
+        .map_err(|e| format!("sidecar 任务失败：{e}"))?;
+    }
+    if engine != "deepl" {
+        return Err(format!("未知翻译引擎：{engine}"));
+    }
     let resolved = match key {
         Some(value) if !value.trim().is_empty() => value.trim().to_string(),
         _ => settings::deepl_key()
@@ -130,7 +183,7 @@ async fn generate_translation(
         String::new()
     };
     let cache_dir = translation_cache_dir(&app)?.to_string_lossy().to_string();
-    let params = serde_json::json!({
+    let mut params = serde_json::json!({
         "path": path,
         "engine": current.engine,
         "target_language": current.target_language,
@@ -138,6 +191,12 @@ async fn generate_translation(
         "key": key,
         "source_language": source,
     });
+    if current.engine == "argos" {
+        params["argos_archive"] =
+            serde_json::json!(argos_archive(&app)?.to_string_lossy().to_string());
+        params["argos_model_dir"] =
+            serde_json::json!(argos_model_dir(&app)?.to_string_lossy().to_string());
+    }
     let handle = state.handle();
     let emit_app = app.clone();
     tauri::async_runtime::spawn_blocking(move || {
@@ -161,20 +220,20 @@ async fn translated_cache_status(
 ) -> Result<Value, String> {
     let current = settings::load_settings(&config_dir(&app)?);
     let cache_dir = translation_cache_dir(&app)?.to_string_lossy().to_string();
+    let mut params = serde_json::json!({
+        "path": path,
+        "engine": current.engine,
+        "target_language": current.target_language,
+        "cache_dir": cache_dir,
+    });
+    if current.engine == "argos" {
+        params["argos_model_dir"] =
+            serde_json::json!(argos_model_dir(&app)?.to_string_lossy().to_string());
+    }
     let handle = state.handle();
-    tauri::async_runtime::spawn_blocking(move || {
-        handle.call(
-            "translation_status",
-            serde_json::json!({
-                "path": path,
-                "engine": current.engine,
-                "target_language": current.target_language,
-                "cache_dir": cache_dir,
-            }),
-        )
-    })
-    .await
-    .map_err(|e| format!("sidecar 任务失败：{e}"))?
+    tauri::async_runtime::spawn_blocking(move || handle.call("translation_status", params))
+        .await
+        .map_err(|e| format!("sidecar 任务失败：{e}"))?
 }
 
 #[tauri::command]
@@ -199,7 +258,7 @@ async fn export_translated_paper(
     };
     let destination = export::pdf_destination(chosen);
     let destination_string = destination.to_string_lossy().to_string();
-    let params = serde_json::json!({
+    let mut params = serde_json::json!({
         "path": path,
         "destination": destination_string,
         "engine": current.engine,
@@ -207,6 +266,10 @@ async fn export_translated_paper(
         "cache_dir": cache_dir,
         "translated_path": translated_path,
     });
+    if current.engine == "argos" {
+        params["argos_model_dir"] =
+            serde_json::json!(argos_model_dir(&app)?.to_string_lossy().to_string());
+    }
     let handle = state.handle();
     tauri::async_runtime::spawn_blocking(move || handle.call("export_translation", params))
         .await
@@ -244,7 +307,7 @@ pub fn run() {
             get_settings,
             save_settings,
             clear_deepl_key,
-            test_deepl_connection,
+            test_engine_connection,
             generate_translation,
             translated_cache_status,
             export_translated_paper

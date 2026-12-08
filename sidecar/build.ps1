@@ -5,6 +5,11 @@ $python = Join-Path $PSScriptRoot ".venv\Scripts\python.exe"
 $out = Join-Path $root "src-tauri\sidecar-dist"
 $work = Join-Path $PSScriptRoot "build\pyinstaller"
 
+& (Join-Path $PSScriptRoot "fetch-argos-model.ps1")
+if (-not $?) {
+    throw "argos model is missing or failed verification"
+}
+
 if (Test-Path $out) {
     Remove-Item -LiteralPath $out -Recurse -Force
 }
@@ -16,6 +21,8 @@ if (Test-Path $out) {
     --name wavreader-sidecar `
     --paths $PSScriptRoot `
     --collect-data langdetect `
+    --collect-all ctranslate2 `
+    --collect-all sentencepiece `
     --distpath $out `
     --workpath $work `
     --specpath $work `

@@ -57,6 +57,36 @@ def test_rpc_generate_translation_emits_progress(facade, rich_paper, tmp_path):
     assert events[-1]["done"] == events[-1]["total"]
 
 
+def test_rpc_ensure_argos_model_returns_version(facade, fake_argos_model):
+    response = handle_request(
+        facade,
+        {
+            "jsonrpc": "2.0",
+            "id": 11,
+            "method": "ensure_argos_model",
+            "params": {"archive": "unused.argosmodel", "model_dir": fake_argos_model},
+        },
+    )
+
+    assert response["result"]["version"] == "1.9"
+    assert response["result"]["path"] == fake_argos_model
+
+
+def test_rpc_argos_connection_reports_model_version(fake_argos_model):
+    response = handle_request(
+        CoreFacade(),
+        {
+            "jsonrpc": "2.0",
+            "id": 12,
+            "method": "test_connection",
+            "params": {"engine": "argos", "key": "", "model_dir": fake_argos_model},
+        },
+    )
+
+    assert response["result"]["ok"] is True
+    assert "1.9" in response["result"]["detail"]
+
+
 def test_rpc_unknown_method_reports_error(facade):
     response = handle_request(
         facade, {"jsonrpc": "2.0", "id": 7, "method": "does_not_exist", "params": {}}

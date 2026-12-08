@@ -1,2 +1,6 @@
 PyMuPDF>=1.24,<2
 langdetect>=1.0.9
+ctranslate2==4.5.0
+numpy>=1.26,<2
+sentencepiece>=0.2,<0.3
+PyYAML>=6,<7

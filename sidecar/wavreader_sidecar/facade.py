@@ -1,5 +1,6 @@
 from typing import Optional
 
+from .argos_model import ArgosError, cache_identity, ensure_argos_model, inspect_model
 from .deepl import DeepLError, create_engine
 from .engines import ConnectionResult, TranslationEngine
 from .paper import PaperInfo, extract_paper
@@ -18,11 +19,19 @@ class CoreFacade:
     def open_paper(self, path: str) -> PaperInfo:
         return extract_paper(path)
 
-    def test_connection(self, engine: str, key: str) -> ConnectionResult:
+    def ensure_argos_model(self, archive: str, model_dir: str):
+        return ensure_argos_model(archive, model_dir)
+
+    def test_connection(
+        self, engine: str, key: str, model_dir: Optional[str] = None
+    ) -> ConnectionResult:
         try:
-            target = self._engine if self._engine is not None else create_engine(engine, key)
+            if self._engine is not None:
+                target = self._engine
+            else:
+                target = create_engine(engine, key, model_dir=model_dir)
             return target.test_connection()
-        except DeepLError as exc:
+        except (DeepLError, ArgosError) as exc:
             return ConnectionResult(False, str(exc))
 
     def generate_translation(
@@ -37,11 +46,36 @@ class CoreFacade:
         concurrency: int = 4,
         min_font_size: float = 6.0,
         progress=None,
+        argos_archive: Optional[str] = None,
+        argos_model_dir: Optional[str] = None,
     ) -> TranslationResult:
-        engine_impl = self._engine if self._engine is not None else create_engine(engine, key)
+        engine_id = engine
+        if engine == "argos":
+            if not argos_model_dir:
+                raise ArgosError("未找到离线模型目录，请重新安装 WaveReader")
+            if progress:
+                progress(0, 0, "正在准备离线模型…")
+            info = (
+                ensure_argos_model(argos_archive, argos_model_dir)
+                if argos_archive
+                else inspect_model(argos_model_dir)
+            )
+            engine_id = cache_identity(info.version)
+            engine_impl = (
+                self._engine
+                if self._engine is not None
+                else create_engine("argos", model_dir=str(info.path))
+            )
+            concurrency = 1
+            if progress:
+                progress(0, 0, f"离线模型已就绪（en→zh {info.version}）")
+        else:
+            engine_impl = (
+                self._engine if self._engine is not None else create_engine(engine, key)
+            )
         return run_translation(
             path=path,
-            engine=engine,
+            engine=engine_id,
             engine_impl=engine_impl,
             target_language=target_language,
             cache_root=cache_root,
@@ -58,12 +92,14 @@ class CoreFacade:
         engine: str,
         target_language: str,
         cache_root: str,
+        argos_model_dir: Optional[str] = None,
     ) -> CacheStatus:
         return lookup_status(
             path=path,
             engine=engine,
             target_language=target_language,
             cache_root=cache_root,
+            argos_model_dir=argos_model_dir,
         )
 
     def export_translation(
@@ -75,6 +111,7 @@ class CoreFacade:
         target_language: str,
         cache_root: str,
         translated_path: Optional[str] = None,
+        argos_model_dir: Optional[str] = None,
     ) -> str:
         return run_export(
             path=path,
@@ -83,4 +120,5 @@ class CoreFacade:
             target_language=target_language,
             cache_root=cache_root,
             translated_path=translated_path,
+            argos_model_dir=argos_model_dir,
         )

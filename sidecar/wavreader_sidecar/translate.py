@@ -9,6 +9,7 @@ from typing import Callable, Dict, List, Optional
 import fitz
 
 from . import cache as cache_store
+from .argos_model import ArgosError, cache_identity, inspect_model
 from .classify import is_translatable
 from .engines import TranslationEngine
 from .paper import PaperError, TextBlock, blocks_from_document, detect_source_language
@@ -56,14 +57,34 @@ def _build_format(directory: Path) -> Optional[int]:
     return value if isinstance(value, int) else None
 
 
+def _argos_cache_engine(engine: str, model_dir: Optional[str]) -> Optional[str]:
+    if engine != "argos":
+        return engine
+    if not model_dir:
+        return None
+    try:
+        info = inspect_model(model_dir)
+    except ArgosError:
+        return None
+    return cache_identity(info.version)
+
+
 def translation_status(
-    *, path: str, engine: str, target_language: str, cache_root: str
+    *,
+    path: str,
+    engine: str,
+    target_language: str,
+    cache_root: str,
+    argos_model_dir: Optional[str] = None,
 ) -> CacheStatus:
+    cache_engine = _argos_cache_engine(engine, argos_model_dir)
+    if cache_engine is None:
+        return CacheStatus(False, None)
     try:
         identifier = cache_store.paper_id(path)
     except OSError:
         return CacheStatus(False, None)
-    directory = cache_store.cache_dir(cache_root, identifier, engine, target_language)
+    directory = cache_store.cache_dir(cache_root, identifier, cache_engine, target_language)
     output = directory / "translated.pdf"
     if output.exists():
         if _build_format(directory) == REBUILD_FORMAT:
@@ -80,6 +101,7 @@ def export_translation(
     target_language: str,
     cache_root: str,
     translated_path: Optional[str] = None,
+    argos_model_dir: Optional[str] = None,
 ) -> str:
     cached = translated_path
     if cached is None:
@@ -88,6 +110,7 @@ def export_translation(
             engine=engine,
             target_language=target_language,
             cache_root=cache_root,
+            argos_model_dir=argos_model_dir,
         )
         cached = status.translated_path if status.cached else None
     if not cached or not Path(cached).exists():
@@ -111,6 +134,9 @@ def generate_translation(
     min_font_size: float = 6.0,
     progress: Progress = None,
 ) -> TranslationResult:
+    is_argos = engine == "argos" or engine.startswith("argos-")
+    if is_argos and target_language != "zh-CN":
+        raise PaperError("Argos 离线引擎仅支持译成简体中文（zh-CN）")
     try:
         doc = fitz.open(path)
     except Exception as exc:
@@ -121,6 +147,11 @@ def generate_translation(
         source = source_language or detect_source_language(
             "\n".join(block.text for block in blocks)
         )
+        if is_argos and source.lower() not in ("en", "unknown", "auto"):
+            raise PaperError(
+                f"Argos 离线引擎仅支持英文原文，当前检测为 {source}。"
+                "请改用 DeepL，或选择英文原文。"
+            )
         translatable = [block for block in blocks if is_translatable(block)]
         total = len(translatable)
 

@@ -1,6 +1,7 @@
 from dataclasses import asdict, is_dataclass
 from typing import Any, Callable, Dict, Optional
 
+from .argos_model import ArgosError
 from .deepl import DeepLError
 from .facade import CoreFacade
 from .paper import PaperError
@@ -66,20 +67,33 @@ def _dispatch(
     if method == "test_connection":
         engine = params.get("engine", "deepl")
         key = params.get("key")
+        model_dir = params.get("model_dir")
         if not isinstance(engine, str):
             raise RpcError(INVALID_PARAMS, "engine 必须是字符串")
         if not isinstance(key, str):
             raise RpcError(INVALID_PARAMS, "缺少 key 参数")
-        return facade.test_connection(engine, key)
+        if model_dir is not None and not isinstance(model_dir, str):
+            raise RpcError(INVALID_PARAMS, "model_dir 必须是字符串")
+        return facade.test_connection(engine, key, model_dir=model_dir)
+    if method == "ensure_argos_model":
+        return facade.ensure_argos_model(
+            _require_string(params, "archive"),
+            _require_string(params, "model_dir"),
+        )
     if method == "translation_status":
+        argos_model_dir = params.get("argos_model_dir")
         return facade.translation_status(
             path=_require_string(params, "path"),
             engine=_require_string(params, "engine"),
             target_language=_require_string(params, "target_language"),
             cache_root=_require_string(params, "cache_dir"),
+            argos_model_dir=argos_model_dir
+            if isinstance(argos_model_dir, str) and argos_model_dir
+            else None,
         )
     if method == "export_translation":
         translated_path = params.get("translated_path")
+        argos_model_dir = params.get("argos_model_dir")
         return facade.export_translation(
             path=_require_string(params, "path"),
             destination=_require_string(params, "destination"),
@@ -89,6 +103,9 @@ def _dispatch(
             translated_path=translated_path
             if isinstance(translated_path, str) and translated_path
             else None,
+            argos_model_dir=argos_model_dir
+            if isinstance(argos_model_dir, str) and argos_model_dir
+            else None,
         )
     if method == "generate_translation":
         path = _require_string(params, "path")
@@ -97,6 +114,8 @@ def _dispatch(
         cache_root = _require_string(params, "cache_dir")
         key = params.get("key", "")
         source = params.get("source_language")
+        argos_archive = params.get("argos_archive")
+        argos_model_dir = params.get("argos_model_dir")
         return facade.generate_translation(
             path=path,
             engine=engine,
@@ -107,6 +126,12 @@ def _dispatch(
             concurrency=int(params.get("concurrency", 4)),
             min_font_size=float(params.get("min_font_size", 6.0)),
             progress=_generate_progress(notify),
+            argos_archive=argos_archive
+            if isinstance(argos_archive, str) and argos_archive
+            else None,
+            argos_model_dir=argos_model_dir
+            if isinstance(argos_model_dir, str) and argos_model_dir
+            else None,
         )
     raise RpcError(METHOD_NOT_FOUND, f"未知方法：{method}")
 
@@ -127,7 +152,7 @@ def handle_request(
         result = _dispatch(facade, method, params, notify)
     except RpcError as exc:
         return exc.response(request_id)
-    except (PaperError, DeepLError) as exc:
+    except (PaperError, DeepLError, ArgosError) as exc:
         return error_response(request_id, PAPER_ERROR, str(exc))
     except Exception as exc:
         return error_response(request_id, INTERNAL_ERROR, f"内部错误：{exc}")

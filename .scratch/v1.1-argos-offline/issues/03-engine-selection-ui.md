@@ -4,7 +4,7 @@
 
 **Blocked by:** 01, 02
 
-**Status:** ready-for-agent
+**Status:** resolved
 
 ## Context
 
@@ -25,8 +25,8 @@
 
 ## Acceptance
 
-- [ ] Engine dropdown persists `argos` and reloads it.
-- [ ] With Argos selected, Target Language is forced to zh-CN and other languages cannot be chosen.
-- [ ] “检查模型” succeeds offline when the bundled archive is extractable, and shows the model version; failure is a clear Chinese error.
-- [ ] DeepL key controls are hidden/irrelevant for Argos; switching back restores them unchanged.
-- [ ] README and settings show the CC-BY 4.0 attribution.
+- [x] Engine dropdown persists `argos` and reloads it.
+- [x] With Argos selected, Target Language is forced to zh-CN and other languages cannot be chosen.
+- [x] “检查模型” succeeds offline when the bundled archive is extractable, and shows the model version; failure is a clear Chinese error.
+- [x] DeepL key controls are hidden/irrelevant for Argos; switching back restores them unchanged.
+- [x] README and settings show the CC-BY 4.0 attribution.

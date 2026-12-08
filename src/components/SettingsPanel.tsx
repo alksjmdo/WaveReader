@@ -1,10 +1,15 @@
 import { useCallback, useEffect, useState } from "react";
 import { languageName } from "../lib/paper";
 import {
+  ARGOS_ENGINE,
+  allowedTargetLanguages,
+  normalizeTargetLanguage,
+} from "../lib/engines";
+import {
   clearDeeplKey,
   getSettings,
   saveSettings,
-  testDeeplConnection,
+  testEngineConnection,
 } from "../lib/settings";
 
 const TARGET_LANGUAGES = [
@@ -41,7 +46,16 @@ export function SettingsPanel({ onClose, sourceLanguage }: SettingsPanelProps) {
   const [hasKey, setHasKey] = useState(false);
   const [saving, setSaving] = useState(false);
   const [testing, setTesting] = useState(false);
+  const [checkingModel, setCheckingModel] = useState(false);
   const [message, setMessage] = useState<Message | null>(null);
+
+  const isOffline = engine === ARGOS_ENGINE;
+  const targetLanguages = allowedTargetLanguages(engine, TARGET_LANGUAGES);
+
+  const onEngineChange = useCallback((value: string) => {
+    setEngine(value);
+    setTargetLanguage((current) => normalizeTargetLanguage(value, current));
+  }, []);
 
   useEffect(() => {
     let active = true;
@@ -49,7 +63,7 @@ export function SettingsPanel({ onClose, sourceLanguage }: SettingsPanelProps) {
       .then((view) => {
         if (!active) return;
         setEngine(view.engine);
-        setTargetLanguage(view.target_language);
+        setTargetLanguage(normalizeTargetLanguage(view.engine, view.target_language));
         setSyncScroll(view.sync_scroll);
         setHasKey(view.has_deepl_key);
       })
@@ -78,7 +92,7 @@ export function SettingsPanel({ onClose, sourceLanguage }: SettingsPanelProps) {
     try {
       const view = await saveSettings({
         engine,
-        target_language: targetLanguage,
+        target_language: normalizeTargetLanguage(engine, targetLanguage),
         sync_scroll: syncScroll,
         deepl_key: keyInput.trim() || undefined,
       });
@@ -96,7 +110,7 @@ export function SettingsPanel({ onClose, sourceLanguage }: SettingsPanelProps) {
     setTesting(true);
     setMessage({ kind: "info", text: "正在测试 DeepL 连接…" });
     try {
-      const result = await testDeeplConnection(keyInput.trim() || undefined);
+      const result = await testEngineConnection("deepl", keyInput.trim() || undefined);
       setMessage({ kind: result.ok ? "ok" : "error", text: result.detail });
     } catch (error) {
       setMessage({ kind: "error", text: errorMessage(error) });
@@ -104,6 +118,19 @@ export function SettingsPanel({ onClose, sourceLanguage }: SettingsPanelProps) {
       setTesting(false);
     }
   }, [keyInput]);
+
+  const onCheckModel = useCallback(async () => {
+    setCheckingModel(true);
+    setMessage({ kind: "info", text: "正在检查离线模型…" });
+    try {
+      const result = await testEngineConnection(ARGOS_ENGINE);
+      setMessage({ kind: result.ok ? "ok" : "error", text: result.detail });
+    } catch (error) {
+      setMessage({ kind: "error", text: errorMessage(error) });
+    } finally {
+      setCheckingModel(false);
+    }
+  }, []);
 
   const onClearKey = useCallback(async () => {
     try {
@@ -137,38 +164,54 @@ export function SettingsPanel({ onClose, sourceLanguage }: SettingsPanelProps) {
           <div className="settings-body">
             <label className="settings-field">
               <span>翻译引擎</span>
-              <select value={engine} onChange={(event) => setEngine(event.target.value)}>
+              <select value={engine} onChange={(event) => onEngineChange(event.target.value)}>
                 <option value="deepl">DeepL</option>
+                <option value="argos">Argos（离线）</option>
                 <option value="llm" disabled>
                   LLM（即将支持）
                 </option>
               </select>
             </label>
 
-            <label className="settings-field">
-              <span>DeepL 密钥</span>
-              <input
-                type="password"
-                autoComplete="off"
-                spellCheck={false}
-                value={keyInput}
-                placeholder={hasKey ? "已保存（留空则保持不变）" : "输入 DeepL API 密钥"}
-                onChange={(event) => setKeyInput(event.target.value)}
-              />
-            </label>
-            <div className="settings-row">
-              <span className="settings-hint">
-                {hasKey ? "密钥已安全保存在本机凭据库" : "尚未保存密钥"}
-              </span>
-              <button className="btn" onClick={onTest} disabled={testing || saving}>
-                {testing ? "测试中…" : "测试连接"}
-              </button>
-              {hasKey && (
-                <button className="btn" onClick={onClearKey} disabled={saving}>
-                  清除密钥
+            {engine === "deepl" && (
+              <>
+                <label className="settings-field">
+                  <span>DeepL 密钥</span>
+                  <input
+                    type="password"
+                    autoComplete="off"
+                    spellCheck={false}
+                    value={keyInput}
+                    placeholder={hasKey ? "已保存（留空则保持不变）" : "输入 DeepL API 密钥"}
+                    onChange={(event) => setKeyInput(event.target.value)}
+                  />
+                </label>
+                <div className="settings-row">
+                  <span className="settings-hint">
+                    {hasKey ? "密钥已安全保存在本机凭据库" : "尚未保存密钥"}
+                  </span>
+                  <button className="btn" onClick={onTest} disabled={testing || saving}>
+                    {testing ? "测试中…" : "测试连接"}
+                  </button>
+                  {hasKey && (
+                    <button className="btn" onClick={onClearKey} disabled={saving}>
+                      清除密钥
+                    </button>
+                  )}
+                </div>
+              </>
+            )}
+
+            {isOffline && (
+              <div className="settings-row">
+                <span className="settings-hint">
+                  离线模型随安装包提供，首次使用会自动解压到本机，无需联网。
+                </span>
+                <button className="btn" onClick={onCheckModel} disabled={checkingModel || saving}>
+                  {checkingModel ? "检查中…" : "检查模型"}
                 </button>
-              )}
-            </div>
+              </div>
+            )}
 
             <label className="settings-field">
               <span>目标语言</span>
@@ -176,7 +219,7 @@ export function SettingsPanel({ onClose, sourceLanguage }: SettingsPanelProps) {
                 value={targetLanguage}
                 onChange={(event) => setTargetLanguage(event.target.value)}
               >
-                {TARGET_LANGUAGES.map((language) => (
+                {targetLanguages.map((language) => (
                   <option key={language.code} value={language.code}>
                     {language.label}
                   </option>
@@ -202,8 +245,25 @@ export function SettingsPanel({ onClose, sourceLanguage }: SettingsPanelProps) {
 
             {message && <div className={"settings-message " + message.kind}>{message.text}</div>}
 
+            <div className="settings-about">
+              <h3>关于 / 第三方许可</h3>
+              <p>
+                离线翻译使用 Argos Translate 的英中模型（由 OPUS 语料训练），模型以 CC-BY
+                4.0 许可分发。DeepL 译文由 DeepL SE 提供。
+              </p>
+              <p className="settings-link">
+                Argos Translate: https://github.com/argosopentech/argos-translate
+                <br />
+                模型许可: https://creativecommons.org/licenses/by/4.0/
+              </p>
+            </div>
+
             <div className="settings-actions">
-              <button className="btn primary" onClick={onSave} disabled={saving || testing}>
+              <button
+                className="btn primary"
+                onClick={onSave}
+                disabled={saving || testing || checkingModel}
+              >
                 {saving ? "保存中…" : "保存"}
               </button>
               <button className="btn" onClick={onClose}>

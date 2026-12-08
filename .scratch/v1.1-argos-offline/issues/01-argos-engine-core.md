@@ -4,7 +4,7 @@
 
 **Blocked by:** None
 
-**Status:** ready-for-agent
+**Status:** resolved
 
 ## Context
 
@@ -28,9 +28,9 @@
 
 ## Acceptance
 
-- [ ] `ctranslate2==4.5.0` + numpy/sentencepiece/pyyaml are declared in the sidecar requirements and install on Python 3.9 / Windows.
-- [ ] A model directory can be loaded and reports version `1.9` / ready.
-- [ ] `en → zh-CN` translation of a punctuation-rich paragraph works and Chinese punctuation has no stray leading spaces.
-- [ ] Non-English source or unsupported target raises a clear error (no network, no fallback).
-- [ ] Missing/corrupt model produces a clear error.
-- [ ] Fake-backed tests cover split/join/post-process; real-model test is opt-in via env var.
+- [x] `ctranslate2==4.5.0` + numpy/sentencepiece/pyyaml are declared in the sidecar requirements and install on Python 3.9 / Windows.
+- [x] A model directory can be loaded and reports version `1.9` / ready.
+- [x] `en → zh-CN` translation of a punctuation-rich paragraph works and Chinese punctuation has no stray leading spaces.
+- [x] Non-English source or unsupported target raises a clear error (no network, no fallback).
+- [x] Missing/corrupt model produces a clear error.
+- [x] Fake-backed tests cover split/join/post-process; real-model test is opt-in via env var.

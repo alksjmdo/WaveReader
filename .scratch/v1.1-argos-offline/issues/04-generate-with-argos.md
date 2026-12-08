@@ -4,7 +4,7 @@
 
 **Blocked by:** 01, 02, 03
 
-**Status:** ready-for-agent
+**Status:** resolved
 
 ## Context
 
@@ -23,9 +23,9 @@
 
 ## Acceptance
 
-- [ ] Argos generation completes on a fresh install with no network, after offline model preparation.
-- [ ] Cache path uses `argos-en-zh@1.9`; reopening reuses it without retranslating; DeepL caches are untouched.
-- [ ] Non-English Paper with Argos shows a clear error; nothing is sent anywhere.
-- [ ] Argos engine calls are serialized; DeepL concurrency is unchanged.
-- [ ] Progress shows model preparation and block count.
-- [ ] Compare View and Export work with an Argos-generated Translated Paper.
+- [x] Argos generation completes on a fresh install with no network, after offline model preparation.
+- [x] Cache path uses `argos-en-zh@1.9`; reopening reuses it without retranslating; DeepL caches are untouched.
+- [x] Non-English Paper with Argos shows a clear error; nothing is sent anywhere.
+- [x] Argos engine calls are serialized; DeepL concurrency is unchanged.
+- [x] Progress shows model preparation and block count.
+- [x] Compare View and Export work with an Argos-generated Translated Paper.

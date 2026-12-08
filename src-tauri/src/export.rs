@@ -37,10 +37,7 @@ mod tests {
 
     #[test]
     fn names_export_without_original_extension() {
-        assert_eq!(
-            default_file_name(Path::new("noext"), "en"),
-            "noext.en.pdf"
-        );
+        assert_eq!(default_file_name(Path::new("noext"), "en"), "noext.en.pdf");
     }
 
     #[test]

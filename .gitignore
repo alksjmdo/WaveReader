@@ -33,6 +33,10 @@ src-tauri/gen/
 src-tauri/binaries/
 src-tauri/sidecar-dist/
 
+# Bundled offline model is fetched by sidecar/fetch-argos-model.ps1
+src-tauri/argos-models/*
+!src-tauri/argos-models/.gitkeep
+
 # ---- Node / web frontend ----
 node_modules/
 dist/

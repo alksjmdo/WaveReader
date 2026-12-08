@@ -433,6 +433,9 @@ body {
 
 .settings-panel {
   width: min(460px, 100%);
+  max-height: 90vh;
+  display: flex;
+  flex-direction: column;
   background: #fff;
   border-radius: 14px;
   box-shadow: 0 18px 60px rgba(16, 24, 40, 0.28);
@@ -457,6 +460,8 @@ body {
   flex-direction: column;
   gap: 14px;
   padding: 18px;
+  min-height: 0;
+  overflow-y: auto;
 }
 
 .settings-field {
@@ -535,6 +540,29 @@ body {
 .settings-message.info {
   background: #eaf1ff;
   color: #1f4fbf;
+}
+
+.settings-about {
+  border-top: 1px solid #e6e9ef;
+  padding-top: 10px;
+  color: #5c6472;
+  font-size: 12px;
+  line-height: 1.6;
+}
+
+.settings-about h3 {
+  margin: 0 0 6px;
+  font-size: 13px;
+  color: #3f4653;
+}
+
+.settings-about p {
+  margin: 0 0 4px;
+}
+
+.settings-link {
+  color: #7b8494;
+  word-break: break-all;
 }
 
 .settings-actions {

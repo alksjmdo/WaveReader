@@ -4,7 +4,7 @@
 
 **Blocked by:** 01
 
-**Status:** ready-for-agent
+**Status:** resolved
 
 ## Context
 
@@ -26,8 +26,8 @@
 
 ## Acceptance
 
-- [ ] `sidecar/build.ps1` produces a sidecar build that includes the verified model in the installer.
-- [ ] First `ensure_argos_model` extracts offline into app data and reports version `1.9`.
-- [ ] Calling it again does not re-extract or leave temp directories.
-- [ ] Corrupt archive / version mismatch / missing archive produce clear Chinese errors.
-- [ ] Installed-layout smoke: archive resolves from the app resources with no repo paths.
+- [x] `sidecar/build.ps1` produces a sidecar build that includes the verified model in the installer.
+- [x] First `ensure_argos_model` extracts offline into app data and reports version `1.9`.
+- [x] Calling it again does not re-extract or leave temp directories.
+- [x] Corrupt archive / version mismatch / missing archive produce clear Chinese errors.
+- [x] Installed-layout smoke: archive resolves from the app resources with no repo paths.

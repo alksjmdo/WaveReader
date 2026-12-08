@@ -31,8 +31,12 @@ export function clearDeeplKey(): Promise<void> {
   return invoke<void>("clear_deepl_key");
 }
 
-export function testDeeplConnection(key?: string): Promise<ConnectionResult> {
-  return invoke<ConnectionResult>("test_deepl_connection", {
+export function testEngineConnection(
+  engine: string,
+  key?: string,
+): Promise<ConnectionResult> {
+  return invoke<ConnectionResult>("test_engine_connection", {
+    engine,
     key: key && key.trim() ? key.trim() : null,
   });
 }
