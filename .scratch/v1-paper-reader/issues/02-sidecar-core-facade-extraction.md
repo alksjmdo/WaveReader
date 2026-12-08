@@ -4,10 +4,10 @@
 
 **Blocked by:** 01
 
-**Status:** ready-for-agent
+**Status:** resolved
 
-- [ ] Rust shell launches the Python sidecar lazily, talks to it over JSON-RPC, and stops it on exit
-- [ ] `open_paper` returns page count, text-extractable flag, detected source language, and per-page **Text Block** count
-- [ ] The UI shows translatable vs. scanned state for the open **Paper**
-- [ ] A pytest suite with fixture PDFs exercises `open_paper` external behavior (via the facade, not internals)
-- [ ] Sidecar lifecycle keeps launch native-fast (sidecar not started until needed)
+- [x] Rust shell launches the Python sidecar lazily, talks to it over JSON-RPC, and stops it on exit
+- [x] `open_paper` returns page count, text-extractable flag, detected source language, and per-page **Text Block** count
+- [x] The UI shows translatable vs. scanned state for the open **Paper**
+- [x] A pytest suite with fixture PDFs exercises `open_paper` external behavior (via the facade, not internals)
+- [x] Sidecar lifecycle keeps launch native-fast (sidecar not started until needed)

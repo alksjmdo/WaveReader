@@ -4,11 +4,11 @@
 
 **Blocked by:** 02
 
-**Status:** ready-for-agent
+**Status:** resolved
 
-- [ ] Settings page offers Translation Engine, DeepL key, and Target Language
-- [ ] The DeepL key is stored locally and encrypted; it is never logged or sent anywhere except the service
-- [ ] Target Language defaults to zh-CN; source language is auto-detected per **Paper**
-- [ ] A "test connection" action validates the key against DeepL and reports success or failure
-- [ ] A missing or invalid key produces a clear, recoverable error
-- [ ] The engine adapter interface exists with a DeepL implementation and a reserved LLM slot
+- [x] Settings page offers Translation Engine, DeepL key, and Target Language
+- [x] The DeepL key is stored locally and encrypted; it is never logged or sent anywhere except the service
+- [x] Target Language defaults to zh-CN; source language is auto-detected per **Paper**
+- [x] A "test connection" action validates the key against DeepL and reports success or failure
+- [x] A missing or invalid key produces a clear, recoverable error
+- [x] The engine adapter interface exists with a DeepL implementation and a reserved LLM slot

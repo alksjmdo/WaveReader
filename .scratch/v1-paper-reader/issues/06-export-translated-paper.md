@@ -4,9 +4,9 @@
 
 **Blocked by:** 04
 
-**Status:** ready-for-agent
+**Status:** resolved
 
-- [ ] The user can "另存为" the **Translated Paper** to a chosen path
-- [ ] The exported file is a valid PDF matching the on-screen **Translated Paper**
-- [ ] Export reuses the cache without re-translating
-- [ ] A failed write shows a clear error
+- [x] The user can "另存为" the **Translated Paper** to a chosen path
+- [x] The exported file is a valid PDF matching the on-screen **Translated Paper**
+- [x] Export reuses the cache without re-translating
+- [x] A failed write shows a clear error

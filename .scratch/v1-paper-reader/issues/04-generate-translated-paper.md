@@ -4,13 +4,13 @@
 
 **Blocked by:** 02, 03
 
-**Status:** ready-for-agent
+**Status:** resolved
 
-- [ ] "生成译文" produces a **Translated Paper** with identical page count and image positions to the **Original**
-- [ ] Each **Text Block** is replaced in its original bounding box with its translation
-- [ ] Formulas, code, and citation numbers remain untranslated; figure and table captions are translated
-- [ ] Translated text auto-fits; when it doesn't fit at the minimum font size it is clipped and marked
-- [ ] Generation shows progress while it runs
-- [ ] Results are cached; reopening reuses the cache; changing engine or **Target Language** invalidates it
-- [ ] A partial failure can be retried without re-requesting completed blocks
-- [ ] Core behavior is tested through `generate_translation` with a stub engine and fixture PDFs: page count, image positions, block replacement, untouched formulas, cache hit avoids duplicate engine calls, retry only requests unfinished blocks
+- [x] "生成译文" produces a **Translated Paper** with identical page count and image positions to the **Original**
+- [x] Each **Text Block** is replaced in its original bounding box with its translation
+- [x] Formulas, code, and citation numbers remain untranslated; figure and table captions are translated
+- [x] Translated text auto-fits; when it doesn't fit at the minimum font size it is clipped and marked
+- [x] Generation shows progress while it runs
+- [x] Results are cached; reopening reuses the cache; changing engine or **Target Language** invalidates it
+- [x] A partial failure can be retried without re-requesting completed blocks
+- [x] Core behavior is tested through `generate_translation` with a stub engine and fixture PDFs: page count, image positions, block replacement, untouched formulas, cache hit avoids duplicate engine calls, retry only requests unfinished blocks
