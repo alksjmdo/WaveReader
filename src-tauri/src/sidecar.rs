@@ -165,6 +165,7 @@ fn build_command(binary: Option<&Path>) -> Result<Command, String> {
             command
                 .env("PYTHONUTF8", "1")
                 .env("PYTHONIOENCODING", "utf-8");
+            hide_console(&mut command);
             return Ok(command);
         }
     }
@@ -173,6 +174,7 @@ fn build_command(binary: Option<&Path>) -> Result<Command, String> {
         command
             .env("PYTHONUTF8", "1")
             .env("PYTHONIOENCODING", "utf-8");
+        hide_console(&mut command);
         return Ok(command);
     }
     let (python, dir) = resolve_python()?;
@@ -185,7 +187,21 @@ fn build_command(binary: Option<&Path>) -> Result<Command, String> {
         .current_dir(dir)
         .env("PYTHONUTF8", "1")
         .env("PYTHONIOENCODING", "utf-8");
+    hide_console(&mut command);
     Ok(command)
+}
+
+fn hide_console(command: &mut Command) {
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        command.creation_flags(CREATE_NO_WINDOW);
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = command;
+    }
 }
 
 fn resolve_python() -> Result<(PathBuf, PathBuf), String> {
