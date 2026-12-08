@@ -36,6 +36,7 @@ export function SettingsPanel({ onClose, sourceLanguage }: SettingsPanelProps) {
   const [loading, setLoading] = useState(true);
   const [engine, setEngine] = useState("deepl");
   const [targetLanguage, setTargetLanguage] = useState("zh-CN");
+  const [syncScroll, setSyncScroll] = useState(true);
   const [keyInput, setKeyInput] = useState("");
   const [hasKey, setHasKey] = useState(false);
   const [saving, setSaving] = useState(false);
@@ -49,6 +50,7 @@ export function SettingsPanel({ onClose, sourceLanguage }: SettingsPanelProps) {
         if (!active) return;
         setEngine(view.engine);
         setTargetLanguage(view.target_language);
+        setSyncScroll(view.sync_scroll);
         setHasKey(view.has_deepl_key);
       })
       .catch((error) => {
@@ -77,6 +79,7 @@ export function SettingsPanel({ onClose, sourceLanguage }: SettingsPanelProps) {
       const view = await saveSettings({
         engine,
         target_language: targetLanguage,
+        sync_scroll: syncScroll,
         deepl_key: keyInput.trim() || undefined,
       });
       setHasKey(view.has_deepl_key);
@@ -87,7 +90,7 @@ export function SettingsPanel({ onClose, sourceLanguage }: SettingsPanelProps) {
     } finally {
       setSaving(false);
     }
-  }, [engine, targetLanguage, keyInput]);
+  }, [engine, targetLanguage, syncScroll, keyInput]);
 
   const onTest = useCallback(async () => {
     setTesting(true);
@@ -179,6 +182,15 @@ export function SettingsPanel({ onClose, sourceLanguage }: SettingsPanelProps) {
                   </option>
                 ))}
               </select>
+            </label>
+
+            <label className="settings-field settings-checkbox">
+              <input
+                type="checkbox"
+                checked={syncScroll}
+                onChange={(event) => setSyncScroll(event.target.checked)}
+              />
+              <span>对比视图同步滚动</span>
             </label>
 
             <label className="settings-field">

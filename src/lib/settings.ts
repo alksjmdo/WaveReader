@@ -3,6 +3,7 @@ import { invoke } from "@tauri-apps/api/core";
 export interface SettingsView {
   engine: string;
   target_language: string;
+  sync_scroll: boolean;
   has_deepl_key: boolean;
 }
 
@@ -14,6 +15,7 @@ export interface ConnectionResult {
 export interface SaveSettingsInput {
   engine: string;
   target_language: string;
+  sync_scroll: boolean;
   deepl_key?: string;
 }
 

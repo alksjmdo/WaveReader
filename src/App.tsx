@@ -10,7 +10,9 @@ import {
   translationStatus,
   type TranslationProgress,
 } from "./lib/translation";
-import { PdfPage } from "./components/PdfPage";
+import { getSettings } from "./lib/settings";
+import { offsetForPosition, pageAtOffset, type PageSlot } from "./lib/scrollSync";
+import { PdfPane } from "./components/PdfPane";
 import { SettingsPanel } from "./components/SettingsPanel";
 import "./App.css";
 
@@ -18,8 +20,11 @@ const RECENT_KEY = "wavreader.recent";
 const MIN_SCALE = 0.5;
 const MAX_SCALE = 3;
 const SCALE_STEP = 0.15;
+const SCROLL_LINE = 8;
+const SYNC_GUARD_MS = 50;
 
-type View = "original" | "translated";
+type View = "original" | "translated" | "compare";
+type Pane = "original" | "translated";
 
 function loadRecent(): string[] {
   try {
@@ -44,6 +49,13 @@ function errorMessage(error: unknown): string {
   return String(error);
 }
 
+function scrollPaneTo(container: HTMLDivElement, top: number) {
+  const previous = container.style.scrollBehavior;
+  container.style.scrollBehavior = "auto";
+  container.scrollTop = Math.max(0, top);
+  container.style.scrollBehavior = previous;
+}
+
 export default function App() {
   const [originalDoc, setOriginalDoc] = useState<PDFDocumentProxy | null>(null);
   const [translatedDoc, setTranslatedDoc] = useState<PDFDocumentProxy | null>(null);
@@ -62,15 +74,26 @@ export default function App() {
   const [progress, setProgress] = useState<TranslationProgress | null>(null);
   const [genError, setGenError] = useState<string | null>(null);
   const [genNotice, setGenNotice] = useState<string | null>(null);
+  const [syncScroll, setSyncScroll] = useState(true);
 
-  const scrollRef = useRef<HTMLDivElement>(null);
-  const pageRefs = useRef<Map<number, HTMLDivElement>>(new Map());
+  const originalScrollRef = useRef<HTMLDivElement>(null);
+  const translatedScrollRef = useRef<HTMLDivElement>(null);
+  const originalPageRefs = useRef<Map<number, HTMLDivElement>>(new Map());
+  const translatedPageRefs = useRef<Map<number, HTMLDivElement>>(new Map());
+  const syncLock = useRef(false);
   const originalTaskRef = useRef<ReturnType<typeof loadPdfFromBase64> | null>(null);
   const translatedTaskRef = useRef<ReturnType<typeof loadPdfFromBase64> | null>(null);
   const analysisSeq = useRef(0);
 
-  const activeDoc = view === "translated" && translatedDoc ? translatedDoc : originalDoc;
-  const numPages = activeDoc?.numPages ?? 0;
+  const originalPageCount = originalDoc?.numPages ?? 0;
+  const translatedPageCount = translatedDoc?.numPages ?? 0;
+  const singlePane: Pane =
+    view === "translated" && translatedDoc ? "translated" : "original";
+  const activeDoc = singlePane === "translated" ? translatedDoc : originalDoc;
+  const numPages =
+    view === "compare"
+      ? Math.max(originalPageCount, translatedPageCount)
+      : activeDoc?.numPages ?? 0;
 
   const updateRecent = useCallback((updater: (prev: string[]) => string[]) => {
     setRecent((prev) => {
@@ -84,14 +107,33 @@ export default function App() {
     });
   }, []);
 
-  const registerRef = useCallback((pageNumber: number, el: HTMLDivElement | null) => {
-    if (el) pageRefs.current.set(pageNumber, el);
-    else pageRefs.current.delete(pageNumber);
+  const registerOriginalRef = useCallback((pageNumber: number, el: HTMLDivElement | null) => {
+    if (el) originalPageRefs.current.set(pageNumber, el);
+    else originalPageRefs.current.delete(pageNumber);
   }, []);
 
-  const scrollToTop = useCallback(() => {
-    requestAnimationFrame(() => scrollRef.current?.scrollTo({ top: 0 }));
+  const registerTranslatedRef = useCallback((pageNumber: number, el: HTMLDivElement | null) => {
+    if (el) translatedPageRefs.current.set(pageNumber, el);
+    else translatedPageRefs.current.delete(pageNumber);
   }, []);
+
+  const scrollAllToTop = useCallback(() => {
+    requestAnimationFrame(() => {
+      for (const ref of [originalScrollRef, translatedScrollRef]) {
+        if (ref.current) ref.current.scrollTop = 0;
+      }
+    });
+  }, []);
+
+  const refreshSyncSetting = useCallback(() => {
+    getSettings()
+      .then((loaded) => setSyncScroll(loaded.sync_scroll))
+      .catch(() => {});
+  }, []);
+
+  useEffect(() => {
+    refreshSyncSetting();
+  }, [refreshSyncSetting]);
 
   const loadFromPath = useCallback(
     async (path: string) => {
@@ -117,9 +159,7 @@ export default function App() {
         setFilePath(path);
         setPage(1);
         updateRecent((prev) => [path, ...prev.filter((item) => item !== path)].slice(0, 10));
-        requestAnimationFrame(() => {
-          pageRefs.current.get(1)?.scrollIntoView({ block: "start" });
-        });
+        scrollAllToTop();
         openPaper(path)
           .then((info) => {
             if (analysisSeq.current === seq) setPaperInfo(info);
@@ -151,7 +191,7 @@ export default function App() {
         setLoading(false);
       }
     },
-    [updateRecent],
+    [updateRecent, scrollAllToTop],
   );
 
   const openDialog = useCallback(async () => {
@@ -221,37 +261,79 @@ export default function App() {
     };
   }, []);
 
-  const goToPage = useCallback(
-    (target: number) => {
-      const clamped = Math.min(Math.max(1, Math.trunc(target)), numPages || 1);
-      setPage(clamped);
-      pageRefs.current.get(clamped)?.scrollIntoView({ block: "start", behavior: "smooth" });
-    },
-    [numPages],
-  );
+  const pageSlotsFor = (pane: Pane, numPagesForDoc: number): PageSlot[] => {
+    const container =
+      pane === "original" ? originalScrollRef.current : translatedScrollRef.current;
+    const refs = pane === "original" ? originalPageRefs.current : translatedPageRefs.current;
+    if (!container) return [];
+    const base = container.getBoundingClientRect().top;
+    const slots: PageSlot[] = [];
+    for (let n = 1; n <= numPagesForDoc; n += 1) {
+      const el = refs.get(n);
+      if (!el) continue;
+      slots.push({
+        offset: el.getBoundingClientRect().top - base + container.scrollTop,
+        height: el.offsetHeight,
+      });
+    }
+    return slots;
+  };
 
-  const onScroll = useCallback(() => {
-    const container = scrollRef.current;
-    if (!container || numPages === 0) return;
-    const top = container.getBoundingClientRect().top + 8;
-    let current = 1;
-    pageRefs.current.forEach((el, n) => {
-      if (el.getBoundingClientRect().top <= top) current = Math.max(current, n);
-    });
-    setPage(current);
-  }, [numPages]);
+  const onPaneScroll = (pane: Pane) => {
+    const container =
+      pane === "original" ? originalScrollRef.current : translatedScrollRef.current;
+    const count = pane === "original" ? originalPageCount : translatedPageCount;
+    if (!container || count === 0) return;
+    const slots = pageSlotsFor(pane, count);
+    if (slots.length === 0) return;
+    const position = pageAtOffset(slots, container.scrollTop, SCROLL_LINE);
+    setPage(position.page);
+    if (view !== "compare" || !syncScroll || syncLock.current) return;
+    const other: Pane = pane === "original" ? "translated" : "original";
+    const otherContainer =
+      other === "original" ? originalScrollRef.current : translatedScrollRef.current;
+    const otherCount = other === "original" ? originalPageCount : translatedPageCount;
+    if (!otherContainer || otherCount === 0) return;
+    const otherSlots = pageSlotsFor(other, otherCount);
+    if (otherSlots.length === 0) return;
+    syncLock.current = true;
+    scrollPaneTo(otherContainer, offsetForPosition(otherSlots, position, SCROLL_LINE));
+    window.setTimeout(() => {
+      syncLock.current = false;
+    }, SYNC_GUARD_MS);
+  };
+
+  const goToPage = (target: number) => {
+    const clamped = Math.min(Math.max(1, Math.trunc(target)), numPages || 1);
+    setPage(clamped);
+    if (view === "compare") {
+      syncLock.current = true;
+      originalPageRefs.current
+        .get(clamped)
+        ?.scrollIntoView({ block: "start", behavior: "smooth" });
+      translatedPageRefs.current
+        .get(clamped)
+        ?.scrollIntoView({ block: "start", behavior: "smooth" });
+      window.setTimeout(() => {
+        syncLock.current = false;
+      }, SYNC_GUARD_MS * 8);
+      return;
+    }
+    const refs = singlePane === "translated" ? translatedPageRefs : originalPageRefs;
+    refs.current.get(clamped)?.scrollIntoView({ block: "start", behavior: "smooth" });
+  };
 
   const zoomIn = () => setScale((s) => Math.min(MAX_SCALE, +(s + SCALE_STEP).toFixed(2)));
   const zoomOut = () => setScale((s) => Math.max(MIN_SCALE, +(s - SCALE_STEP).toFixed(2)));
 
   const switchView = useCallback(
     (next: View) => {
-      if (next === "translated" && !translatedDoc) return;
+      if ((next === "translated" || next === "compare") && !translatedDoc) return;
       setView(next);
       setPage(1);
-      scrollToTop();
+      scrollAllToTop();
     },
-    [translatedDoc, scrollToTop],
+    [translatedDoc, scrollAllToTop],
   );
 
   const generateTranslated = useCallback(async () => {
@@ -285,14 +367,14 @@ export default function App() {
             ? "已载入本地缓存的译文"
             : `译文已生成 · 共 ${result.translated_blocks} 段`,
       );
-      scrollToTop();
+      scrollAllToTop();
     } catch (e) {
       setGenError(errorMessage(e));
     } finally {
       setGenerating(false);
       setProgress(null);
     }
-  }, [filePath, generating, paperInfo, scrollToTop]);
+  }, [filePath, generating, paperInfo, scrollAllToTop]);
 
   const closeDocument = useCallback(() => {
     analysisSeq.current += 1;
@@ -379,6 +461,17 @@ export default function App() {
             >
               译文
             </button>
+            <button
+              className={"btn" + (view === "compare" ? " active" : "")}
+              onClick={() => switchView("compare")}
+              title={
+                syncScroll
+                  ? "对比视图：同步滚动已开启（可在设置中关闭）"
+                  : "对比视图：同步滚动已关闭（可在设置中开启）"
+              }
+            >
+              对比
+            </button>
           </div>
         )}
 
@@ -456,7 +549,7 @@ export default function App() {
       )}
 
       <main className="reader">
-        {!activeDoc ? (
+        {!originalDoc ? (
           <div className={"empty-state" + (dragActive ? " drag" : "")}>
             <h1>WaveReader</h1>
             <p>打开一个文本型 PDF 论文开始阅读</p>
@@ -488,24 +581,53 @@ export default function App() {
               </div>
             )}
           </div>
-        ) : (
-          <div className={"pdf-scroll" + (dragActive ? " drag" : "")} ref={scrollRef} onScroll={onScroll}>
-            {Array.from({ length: numPages }, (_, i) => (
-              <PdfPage
-                key={i + 1}
-                doc={activeDoc}
-                pageNumber={i + 1}
+        ) : view === "compare" && translatedDoc ? (
+          <div className="compare">
+            <div className="compare-pane">
+              <span className="pane-tag">原文</span>
+              <PdfPane
+                doc={originalDoc}
+                numPages={originalPageCount}
                 scale={scale}
-                registerRef={registerRef}
+                scrollRef={originalScrollRef}
+                registerRef={registerOriginalRef}
+                onScroll={() => onPaneScroll("original")}
+                dragActive={dragActive}
               />
-            ))}
+            </div>
+            <div className="compare-divider" />
+            <div className="compare-pane">
+              <span className="pane-tag">译文</span>
+              <PdfPane
+                doc={translatedDoc}
+                numPages={translatedPageCount}
+                scale={scale}
+                scrollRef={translatedScrollRef}
+                registerRef={registerTranslatedRef}
+                onScroll={() => onPaneScroll("translated")}
+                dragActive={dragActive}
+              />
+            </div>
           </div>
-        )}
+        ) : activeDoc ? (
+          <PdfPane
+            doc={activeDoc}
+            numPages={numPages}
+            scale={scale}
+            scrollRef={singlePane === "translated" ? translatedScrollRef : originalScrollRef}
+            registerRef={singlePane === "translated" ? registerTranslatedRef : registerOriginalRef}
+            onScroll={() => onPaneScroll(singlePane)}
+            dragActive={dragActive}
+          />
+        ) : null}
       </main>
 
       {settingsOpen && (
         <SettingsPanel
-          onClose={() => setSettingsOpen(false)}
+          onClose={() => {
+            setSettingsOpen(false);
+            refreshSyncSetting();
+          }}
           sourceLanguage={originalDoc ? paperInfo?.source_language : undefined}
         />
       )}

@@ -57,6 +57,7 @@ fn settings_view(current: &settings::Settings) -> SettingsView {
     SettingsView {
         engine: current.engine.clone(),
         target_language: current.target_language.clone(),
+        sync_scroll: current.sync_scroll,
         has_deepl_key: settings::has_deepl_key(),
     }
 }
@@ -74,6 +75,7 @@ fn save_settings(app: tauri::AppHandle, input: SaveSettingsInput) -> Result<Sett
     let next = settings::Settings {
         engine: input.engine,
         target_language: input.target_language,
+        sync_scroll: input.sync_scroll,
     };
     settings::save_settings(&dir, &next)?;
     if let Some(key) = input.deepl_key {

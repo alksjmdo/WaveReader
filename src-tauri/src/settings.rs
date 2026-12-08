@@ -6,10 +6,16 @@ use serde::{Deserialize, Serialize};
 const KEYRING_SERVICE: &str = "WaveReader";
 const KEYRING_USER: &str = "DeepL API key";
 
+fn default_true() -> bool {
+    true
+}
+
 #[derive(Serialize, Deserialize, Clone)]
 pub struct Settings {
     pub engine: String,
     pub target_language: String,
+    #[serde(default = "default_true")]
+    pub sync_scroll: bool,
 }
 
 impl Default for Settings {
@@ -17,6 +23,7 @@ impl Default for Settings {
         Self {
             engine: "deepl".into(),
             target_language: "zh-CN".into(),
+            sync_scroll: true,
         }
     }
 }
@@ -25,6 +32,7 @@ impl Default for Settings {
 pub struct SettingsView {
     pub engine: String,
     pub target_language: String,
+    pub sync_scroll: bool,
     pub has_deepl_key: bool,
 }
 
@@ -32,6 +40,8 @@ pub struct SettingsView {
 pub struct SaveSettingsInput {
     pub engine: String,
     pub target_language: String,
+    #[serde(default = "default_true")]
+    pub sync_scroll: bool,
     #[serde(default)]
     pub deepl_key: Option<String>,
 }
@@ -73,5 +83,34 @@ pub fn set_deepl_key(key: &str) -> Result<(), String> {
         entry
             .set_password(key)
             .map_err(|e| format!("无法保存密钥：{e}"))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn default_enables_sync_scroll() {
+        assert!(Settings::default().sync_scroll);
+    }
+
+    #[test]
+    fn missing_field_defaults_to_sync_on() {
+        let parsed: Settings =
+            serde_json::from_str(r#"{"engine":"deepl","target_language":"zh-CN"}"#).unwrap();
+        assert!(parsed.sync_scroll);
+    }
+
+    #[test]
+    fn explicit_false_survives_round_trip() {
+        let settings = Settings {
+            engine: "deepl".into(),
+            target_language: "zh-CN".into(),
+            sync_scroll: false,
+        };
+        let raw = serde_json::to_string(&settings).unwrap();
+        let back: Settings = serde_json::from_str(&raw).unwrap();
+        assert!(!back.sync_scroll);
     }
 }
