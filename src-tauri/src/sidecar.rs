@@ -28,7 +28,21 @@ impl SidecarState {
 
 impl SidecarHandle {
     pub fn call(&self, method: &str, params: Value) -> Result<Value, String> {
-        call(&self.0, method, params)
+        self.call_streaming(method, params, |_| {})
+    }
+
+    pub fn call_streaming<F: FnMut(&Value)>(
+        &self,
+        method: &str,
+        params: Value,
+        mut on_notification: F,
+    ) -> Result<Value, String> {
+        let mut guard = self.0.lock().map_err(|_| "sidecar 状态已损坏".to_string())?;
+        if guard.is_none() {
+            *guard = Some(Sidecar::spawn()?);
+        }
+        let sidecar = guard.as_mut().ok_or("sidecar 未初始化")?;
+        sidecar.call_with(method, params, &mut on_notification)
     }
 }
 
@@ -72,7 +86,12 @@ impl Sidecar {
         })
     }
 
-    fn call(&mut self, method: &str, params: Value) -> Result<Value, String> {
+    fn call_with<F: FnMut(&Value)>(
+        &mut self,
+        method: &str,
+        params: Value,
+        mut on_notification: F,
+    ) -> Result<Value, String> {
         let id = self.next_id;
         self.next_id += 1;
         let request = serde_json::json!({
@@ -86,27 +105,34 @@ impl Sidecar {
             .flush()
             .map_err(|e| format!("写入 sidecar 失败：{e}"))?;
 
-        let mut line = String::new();
-        let read = self
-            .stdout
-            .read_line(&mut line)
-            .map_err(|e| format!("读取 sidecar 失败：{e}"))?;
-        if read == 0 {
-            return Err("Python sidecar 已退出".into());
+        loop {
+            let mut line = String::new();
+            let read = self
+                .stdout
+                .read_line(&mut line)
+                .map_err(|e| format!("读取 sidecar 失败：{e}"))?;
+            if read == 0 {
+                return Err("Python sidecar 已退出".into());
+            }
+            if line.trim().is_empty() {
+                continue;
+            }
+            let message: Value =
+                serde_json::from_str(&line).map_err(|e| format!("sidecar 返回无效数据：{e}"))?;
+            if message.get("id").and_then(Value::as_u64) == Some(id) {
+                if let Some(error) = message.get("error") {
+                    let text = error
+                        .get("message")
+                        .and_then(Value::as_str)
+                        .unwrap_or("sidecar 调用失败");
+                    return Err(text.to_string());
+                }
+                return Ok(message.get("result").cloned().unwrap_or(Value::Null));
+            }
+            if message.get("method").is_some() {
+                on_notification(&message);
+            }
         }
-        let response: Value =
-            serde_json::from_str(&line).map_err(|e| format!("sidecar 返回无效数据：{e}"))?;
-        if response.get("id").and_then(Value::as_u64) != Some(id) {
-            return Err("sidecar 返回了不匹配的响应".into());
-        }
-        if let Some(error) = response.get("error") {
-            let message = error
-                .get("message")
-                .and_then(Value::as_str)
-                .unwrap_or("sidecar 调用失败");
-            return Err(message.to_string());
-        }
-        Ok(response.get("result").cloned().unwrap_or(Value::Null))
     }
 }
 
@@ -115,19 +141,6 @@ impl Drop for Sidecar {
         let _ = self.child.kill();
         let _ = self.child.wait();
     }
-}
-
-fn call(
-    state: &Mutex<Option<Sidecar>>,
-    method: &str,
-    params: Value,
-) -> Result<Value, String> {
-    let mut guard = state.lock().map_err(|_| "sidecar 状态已损坏".to_string())?;
-    if guard.is_none() {
-        *guard = Some(Sidecar::spawn()?);
-    }
-    let sidecar = guard.as_mut().ok_or("sidecar 未初始化")?;
-    sidecar.call(method, params)
 }
 
 fn build_command() -> Result<Command, String> {

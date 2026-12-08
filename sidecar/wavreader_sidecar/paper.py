@@ -16,6 +16,8 @@ class TextBlock:
     page_index: int
     bbox: Tuple[float, float, float, float]
     text: str
+    fonts: Tuple[str, ...] = ()
+    font_size: float = 11.0
 
 
 @dataclass(frozen=True)
@@ -32,17 +34,40 @@ class PaperInfo:
     pages: List[PageInfo]
 
 
-def _page_text_blocks(page: "fitz.Page") -> List[TextBlock]:
+def page_text_blocks(page: "fitz.Page") -> List[TextBlock]:
     blocks: List[TextBlock] = []
-    for entry in page.get_text("blocks"):
-        x0, y0, x1, y1, text, _block_no, block_type = entry
-        if block_type != 0:
+    for block in page.get_text("dict").get("blocks", []):
+        if block.get("type") != 0:
             continue
-        cleaned = text.strip()
-        if cleaned:
-            blocks.append(
-                TextBlock(page_index=page.number, bbox=(x0, y0, x1, y1), text=cleaned)
+        line_texts: List[str] = []
+        fonts = set()
+        max_size = 0.0
+        for line in block.get("lines", []):
+            parts: List[str] = []
+            for span in line.get("spans", []):
+                parts.append(span.get("text", ""))
+                fonts.add(span.get("font", ""))
+                max_size = max(max_size, float(span.get("size", 0.0)))
+            line_texts.append("".join(parts))
+        text = "\n".join(line_texts).strip()
+        if not text:
+            continue
+        blocks.append(
+            TextBlock(
+                page_index=page.number,
+                bbox=tuple(block.get("bbox", (0.0, 0.0, 0.0, 0.0))),
+                text=text,
+                fonts=tuple(sorted(font for font in fonts if font)),
+                font_size=max_size or 11.0,
             )
+        )
+    return blocks
+
+
+def blocks_from_document(doc: "fitz.Document") -> List[TextBlock]:
+    blocks: List[TextBlock] = []
+    for page in doc:
+        blocks.extend(page_text_blocks(page))
     return blocks
 
 
@@ -65,7 +90,7 @@ def extract_paper(path: str) -> PaperInfo:
         pages: List[PageInfo] = []
         texts: List[str] = []
         for page in doc:
-            blocks = _page_text_blocks(page)
+            blocks = page_text_blocks(page)
             texts.extend(block.text for block in blocks)
             pages.append(PageInfo(page_index=page.number, text_block_count=len(blocks)))
         text_extractable = any(page.text_block_count > 0 for page in pages)

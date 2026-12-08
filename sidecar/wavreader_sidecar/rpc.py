@@ -1,6 +1,7 @@
 from dataclasses import asdict, is_dataclass
-from typing import Any, Dict
+from typing import Any, Callable, Dict, Optional
 
+from .deepl import DeepLError
 from .facade import CoreFacade
 from .paper import PaperError
 
@@ -35,12 +36,33 @@ class RpcError(Exception):
         return error_response(request_id, self.code, self.message)
 
 
-def _dispatch(facade: CoreFacade, method: str, params: Dict[str, Any]) -> Any:
+def _require_string(params: Dict[str, Any], name: str) -> str:
+    value = params.get(name)
+    if not isinstance(value, str) or not value:
+        raise RpcError(INVALID_PARAMS, f"缺少 {name} 参数")
+    return value
+
+
+def _generate_progress(
+    notify: Optional[Callable[[Dict[str, Any]], None]],
+) -> Optional[Callable[[int, int, str], None]]:
+    if notify is None:
+        return None
+
+    def progress(done: int, total: int, message: str) -> None:
+        notify({"type": "progress", "done": done, "total": total, "message": message})
+
+    return progress
+
+
+def _dispatch(
+    facade: CoreFacade,
+    method: str,
+    params: Dict[str, Any],
+    notify: Optional[Callable[[Dict[str, Any]], None]],
+) -> Any:
     if method == "open_paper":
-        path = params.get("path")
-        if not isinstance(path, str) or not path:
-            raise RpcError(INVALID_PARAMS, "缺少 path 参数")
-        return facade.open_paper(path)
+        return facade.open_paper(_require_string(params, "path"))
     if method == "test_connection":
         engine = params.get("engine", "deepl")
         key = params.get("key")
@@ -49,10 +71,32 @@ def _dispatch(facade: CoreFacade, method: str, params: Dict[str, Any]) -> Any:
         if not isinstance(key, str):
             raise RpcError(INVALID_PARAMS, "缺少 key 参数")
         return facade.test_connection(engine, key)
+    if method == "generate_translation":
+        path = _require_string(params, "path")
+        engine = _require_string(params, "engine")
+        target_language = _require_string(params, "target_language")
+        cache_root = _require_string(params, "cache_dir")
+        key = params.get("key", "")
+        source = params.get("source_language")
+        return facade.generate_translation(
+            path=path,
+            engine=engine,
+            target_language=target_language,
+            cache_root=cache_root,
+            key=key if isinstance(key, str) else "",
+            source_language=source if isinstance(source, str) and source else None,
+            concurrency=int(params.get("concurrency", 4)),
+            min_font_size=float(params.get("min_font_size", 6.0)),
+            progress=_generate_progress(notify),
+        )
     raise RpcError(METHOD_NOT_FOUND, f"未知方法：{method}")
 
 
-def handle_request(facade: CoreFacade, request: Dict[str, Any]) -> Dict[str, Any]:
+def handle_request(
+    facade: CoreFacade,
+    request: Dict[str, Any],
+    notify: Optional[Callable[[Dict[str, Any]], None]] = None,
+) -> Dict[str, Any]:
     request_id = request.get("id")
     method = request.get("method")
     params = request.get("params") or {}
@@ -61,10 +105,10 @@ def handle_request(facade: CoreFacade, request: Dict[str, Any]) -> Dict[str, Any
             raise RpcError(INVALID_REQUEST, "无效的请求")
         if not isinstance(params, dict):
             raise RpcError(INVALID_PARAMS, "参数必须是对象")
-        result = _dispatch(facade, method, params)
+        result = _dispatch(facade, method, params, notify)
     except RpcError as exc:
         return exc.response(request_id)
-    except PaperError as exc:
+    except (PaperError, DeepLError) as exc:
         return error_response(request_id, PAPER_ERROR, str(exc))
     except Exception as exc:
         return error_response(request_id, INTERNAL_ERROR, f"内部错误：{exc}")

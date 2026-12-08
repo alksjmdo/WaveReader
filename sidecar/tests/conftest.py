@@ -57,6 +57,67 @@ def scanned_paper(tmp_path_factory) -> str:
     return str(path)
 
 
+FORMULA = "E = mc^2 + 3x - 2y"
+CAPTION = "Figure 1: The proposed pipeline architecture."
+CODE = "def main():\n    return 42"
+CITATION = "[12]"
+
+
+def _write_rich_paper(path: str) -> None:
+    doc = fitz.open()
+    page = doc.new_page(width=595, height=842)
+    page.insert_textbox(fitz.Rect(72, 72, 523, 150), PARAGRAPH_ONE, fontsize=11, fontname="helv")
+    page.insert_textbox(fitz.Rect(72, 180, 523, 210), FORMULA, fontsize=11, fontname="helv")
+    page.insert_textbox(fitz.Rect(72, 230, 523, 260), CAPTION, fontsize=11, fontname="helv")
+    second = doc.new_page(width=595, height=842)
+    second.insert_textbox(fitz.Rect(72, 72, 523, 150), PARAGRAPH_TWO, fontsize=11, fontname="helv")
+    second.insert_textbox(fitz.Rect(72, 180, 523, 220), CODE, fontsize=9, fontname="cour")
+    second.insert_textbox(fitz.Rect(72, 235, 140, 265), CITATION, fontsize=11, fontname="helv")
+    pix = fitz.Pixmap(fitz.csGRAY, fitz.IRect(0, 0, 120, 160), 0)
+    pix.clear_with(120)
+    second.insert_image(fitz.Rect(220, 320, 420, 560), pixmap=pix)
+    doc.save(path)
+    doc.close()
+
+
+def _write_tiny_paper(path: str) -> None:
+    doc = fitz.open()
+    page = doc.new_page(width=595, height=842)
+    page.insert_textbox(fitz.Rect(72, 72, 120, 92), "Hi there", fontsize=9, fontname="helv")
+    doc.save(path)
+    doc.close()
+
+
+@pytest.fixture(scope="session")
+def rich_paper(tmp_path_factory) -> str:
+    path = tmp_path_factory.mktemp("fixtures") / "rich_paper.pdf"
+    _write_rich_paper(str(path))
+    return str(path)
+
+
+@pytest.fixture(scope="session")
+def tiny_paper(tmp_path_factory) -> str:
+    path = tmp_path_factory.mktemp("fixtures") / "tiny_paper.pdf"
+    _write_tiny_paper(str(path))
+    return str(path)
+
+
+def _write_duplicate_paper(path: str) -> None:
+    doc = fitz.open()
+    page = doc.new_page(width=595, height=842)
+    page.insert_textbox(fitz.Rect(72, 72, 523, 110), "Hello duplicate world.", fontsize=11, fontname="helv")
+    page.insert_textbox(fitz.Rect(72, 140, 523, 180), "Hello duplicate world.", fontsize=11, fontname="helv")
+    doc.save(path)
+    doc.close()
+
+
+@pytest.fixture(scope="session")
+def duplicate_paper(tmp_path_factory) -> str:
+    path = tmp_path_factory.mktemp("fixtures") / "duplicate_paper.pdf"
+    _write_duplicate_paper(str(path))
+    return str(path)
+
+
 @pytest.fixture
 def stub_engine() -> StubEngine:
     return StubEngine()

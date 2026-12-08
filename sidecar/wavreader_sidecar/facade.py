@@ -3,6 +3,8 @@ from typing import Optional
 from .deepl import DeepLError, create_engine
 from .engines import ConnectionResult, TranslationEngine
 from .paper import PaperInfo, extract_paper
+from .translate import TranslationResult
+from .translate import generate_translation as run_translation
 
 
 class CoreFacade:
@@ -20,3 +22,29 @@ class CoreFacade:
             return target.test_connection()
         except DeepLError as exc:
             return ConnectionResult(False, str(exc))
+
+    def generate_translation(
+        self,
+        *,
+        path: str,
+        engine: str,
+        target_language: str,
+        cache_root: str,
+        key: str = "",
+        source_language: Optional[str] = None,
+        concurrency: int = 4,
+        min_font_size: float = 6.0,
+        progress=None,
+    ) -> TranslationResult:
+        engine_impl = self._engine if self._engine is not None else create_engine(engine, key)
+        return run_translation(
+            path=path,
+            engine=engine,
+            engine_impl=engine_impl,
+            target_language=target_language,
+            cache_root=cache_root,
+            source_language=source_language,
+            concurrency=concurrency,
+            min_font_size=min_font_size,
+            progress=progress,
+        )

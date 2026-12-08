@@ -30,6 +30,33 @@ def test_rpc_test_connection_returns_connection_result(facade):
     assert response["result"] == {"ok": True, "detail": "stub 连接正常"}
 
 
+def test_rpc_generate_translation_emits_progress(facade, rich_paper, tmp_path):
+    events = []
+
+    response = handle_request(
+        facade,
+        {
+            "jsonrpc": "2.0",
+            "id": 9,
+            "method": "generate_translation",
+            "params": {
+                "path": rich_paper,
+                "engine": "deepl",
+                "target_language": "zh-CN",
+                "cache_dir": str(tmp_path),
+                "key": "secret",
+                "source_language": "en",
+                "concurrency": 1,
+            },
+        },
+        notify=events.append,
+    )
+
+    assert response["result"]["complete"] is True
+    assert events
+    assert events[-1]["done"] == events[-1]["total"]
+
+
 def test_rpc_unknown_method_reports_error(facade):
     response = handle_request(
         facade, {"jsonrpc": "2.0", "id": 7, "method": "does_not_exist", "params": {}}

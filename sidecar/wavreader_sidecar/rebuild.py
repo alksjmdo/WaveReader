@@ -1,0 +1,87 @@
+from typing import Dict, List, Tuple
+
+import fitz
+
+from .paper import TextBlock
+
+FONT_BY_TARGET: Dict[str, str] = {
+    "zh-CN": "china-s",
+    "zh-TW": "china-t",
+    "ja": "japan",
+    "ko": "korea",
+}
+DEFAULT_FONT = "china-s"
+MARKER_COLOR = (0.85, 0.42, 0.1)
+
+
+def font_for_target(target_language: str) -> str:
+    return FONT_BY_TARGET.get(target_language, DEFAULT_FONT)
+
+
+def _insert_fitted(
+    page: "fitz.Page",
+    rect: "fitz.Rect",
+    text: str,
+    fontname: str,
+    start_size: float,
+    min_size: float,
+) -> bool:
+    size = max(start_size, min_size)
+    while size >= min_size:
+        spare = page.insert_textbox(
+            rect, text, fontname=fontname, fontsize=size, color=(0, 0, 0)
+        )
+        if spare >= 0:
+            return False
+        size -= 0.5
+
+    clipped = text
+    while len(clipped) > 1:
+        clipped = clipped[: -max(1, len(clipped) // 10)]
+        if page.insert_textbox(
+            rect, clipped + "…", fontname=fontname, fontsize=min_size, color=(0, 0, 0)
+        ) >= 0:
+            break
+    page.draw_circle(
+        fitz.Point(rect.x1 - 4, rect.y1 - 4),
+        2.5,
+        color=MARKER_COLOR,
+        fill=MARKER_COLOR,
+        width=0.5,
+    )
+    return True
+
+
+def build_translated(
+    doc: "fitz.Document",
+    translations: List[Tuple[TextBlock, str]],
+    target_language: str,
+    min_font_size: float,
+) -> int:
+    fontname = font_for_target(target_language)
+    by_page: Dict[int, List[Tuple[TextBlock, str]]] = {}
+    for block, translated in translations:
+        by_page.setdefault(block.page_index, []).append((block, translated))
+
+    clipped = 0
+    for page in doc:
+        items = by_page.get(page.number)
+        if not items:
+            continue
+        for block, _ in items:
+            page.add_redact_annot(fitz.Rect(block.bbox), fill=False)
+        page.apply_redactions(
+            images=fitz.PDF_REDACT_IMAGE_NONE,
+            graphics=fitz.PDF_REDACT_LINE_ART_NONE,
+        )
+        for block, translated in items:
+            if _insert_fitted(
+                page,
+                fitz.Rect(block.bbox),
+                translated,
+                fontname,
+                block.font_size,
+                min_font_size,
+            ):
+                clipped += 1
+    return clipped

@@ -1,9 +1,14 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
+import { listen } from "@tauri-apps/api/event";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
 import type { PDFDocumentProxy } from "pdfjs-dist";
 import { loadPdfFromBase64 } from "./lib/pdf";
 import { languageName, openPaper, totalTextBlocks, type PaperInfo } from "./lib/paper";
+import {
+  generateTranslation,
+  type TranslationProgress,
+} from "./lib/translation";
 import { PdfPage } from "./components/PdfPage";
 import { SettingsPanel } from "./components/SettingsPanel";
 import "./App.css";
@@ -12,6 +17,8 @@ const RECENT_KEY = "wavreader.recent";
 const MIN_SCALE = 0.5;
 const MAX_SCALE = 3;
 const SCALE_STEP = 0.15;
+
+type View = "original" | "translated";
 
 function loadRecent(): string[] {
   try {
@@ -37,8 +44,9 @@ function errorMessage(error: unknown): string {
 }
 
 export default function App() {
-  const [doc, setDoc] = useState<PDFDocumentProxy | null>(null);
-  const [numPages, setNumPages] = useState(0);
+  const [originalDoc, setOriginalDoc] = useState<PDFDocumentProxy | null>(null);
+  const [translatedDoc, setTranslatedDoc] = useState<PDFDocumentProxy | null>(null);
+  const [view, setView] = useState<View>("original");
   const [filePath, setFilePath] = useState<string | null>(null);
   const [page, setPage] = useState(1);
   const [scale, setScale] = useState(1);
@@ -49,11 +57,19 @@ export default function App() {
   const [paperInfo, setPaperInfo] = useState<PaperInfo | null>(null);
   const [analysisError, setAnalysisError] = useState<string | null>(null);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [generating, setGenerating] = useState(false);
+  const [progress, setProgress] = useState<TranslationProgress | null>(null);
+  const [genError, setGenError] = useState<string | null>(null);
+  const [genNotice, setGenNotice] = useState<string | null>(null);
 
   const scrollRef = useRef<HTMLDivElement>(null);
   const pageRefs = useRef<Map<number, HTMLDivElement>>(new Map());
-  const taskRef = useRef<ReturnType<typeof loadPdfFromBase64> | null>(null);
+  const originalTaskRef = useRef<ReturnType<typeof loadPdfFromBase64> | null>(null);
+  const translatedTaskRef = useRef<ReturnType<typeof loadPdfFromBase64> | null>(null);
   const analysisSeq = useRef(0);
+
+  const activeDoc = view === "translated" && translatedDoc ? translatedDoc : originalDoc;
+  const numPages = activeDoc?.numPages ?? 0;
 
   const updateRecent = useCallback((updater: (prev: string[]) => string[]) => {
     setRecent((prev) => {
@@ -79,16 +95,20 @@ export default function App() {
       setError(null);
       setPaperInfo(null);
       setAnalysisError(null);
+      setGenError(null);
+      setGenNotice(null);
+      setProgress(null);
       try {
         const base64 = await invoke<string>("read_pdf", { path });
         const task = loadPdfFromBase64(base64);
         const loaded = await task.promise;
-        if (taskRef.current) {
-          taskRef.current.destroy().catch(() => {});
-        }
-        taskRef.current = task;
-        setDoc(loaded);
-        setNumPages(loaded.numPages);
+        originalTaskRef.current?.destroy().catch(() => {});
+        translatedTaskRef.current?.destroy().catch(() => {});
+        originalTaskRef.current = task;
+        translatedTaskRef.current = null;
+        setOriginalDoc(loaded);
+        setTranslatedDoc(null);
+        setView("original");
         setFilePath(path);
         setPage(1);
         updateRecent((prev) => [path, ...prev.filter((item) => item !== path)].slice(0, 10));
@@ -155,8 +175,26 @@ export default function App() {
   }, [loadFromPath]);
 
   useEffect(() => {
+    let unlisten: (() => void) | undefined;
+    let disposed = false;
+    listen<TranslationProgress>("translation-progress", (event) => {
+      setProgress(event.payload);
+    })
+      .then((fn) => {
+        if (disposed) fn();
+        else unlisten = fn;
+      })
+      .catch(() => {});
     return () => {
-      taskRef.current?.destroy().catch(() => {});
+      disposed = true;
+      unlisten?.();
+    };
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      originalTaskRef.current?.destroy().catch(() => {});
+      translatedTaskRef.current?.destroy().catch(() => {});
     };
   }, []);
 
@@ -183,22 +221,78 @@ export default function App() {
   const zoomIn = () => setScale((s) => Math.min(MAX_SCALE, +(s + SCALE_STEP).toFixed(2)));
   const zoomOut = () => setScale((s) => Math.max(MIN_SCALE, +(s - SCALE_STEP).toFixed(2)));
 
+  const switchView = useCallback(
+    (next: View) => {
+      if (next === "translated" && !translatedDoc) return;
+      setView(next);
+      setPage(1);
+      requestAnimationFrame(() => scrollRef.current?.scrollTo({ top: 0 }));
+    },
+    [translatedDoc],
+  );
+
+  const generateTranslated = useCallback(async () => {
+    if (!filePath || generating) return;
+    setGenerating(true);
+    setGenError(null);
+    setGenNotice(null);
+    setProgress({ done: 0, total: 0, message: "正在准备…" });
+    try {
+      const result = await generateTranslation(filePath, paperInfo?.source_language);
+      if (!result.complete || !result.translated_path) {
+        setGenError(
+          result.failures.length > 0
+            ? `有 ${result.failures.length} 段翻译失败，可再次点击“生成译文”重试（已完成段落不会重复请求）`
+            : "译文生成未完成",
+        );
+        return;
+      }
+      const base64 = await invoke<string>("read_pdf", { path: result.translated_path });
+      const task = loadPdfFromBase64(base64);
+      const loaded = await task.promise;
+      translatedTaskRef.current?.destroy().catch(() => {});
+      translatedTaskRef.current = task;
+      setTranslatedDoc(loaded);
+      setView("translated");
+      setPage(1);
+      setGenNotice(
+        result.clipped_blocks > 0
+          ? `译文已生成 · ${result.clipped_blocks} 段因空间不足被裁切`
+          : result.cached_blocks === result.total_blocks && result.total_blocks > 0
+            ? "已载入本地缓存的译文"
+            : `译文已生成 · 共 ${result.translated_blocks} 段`,
+      );
+      requestAnimationFrame(() => scrollRef.current?.scrollTo({ top: 0 }));
+    } catch (e) {
+      setGenError(errorMessage(e));
+    } finally {
+      setGenerating(false);
+      setProgress(null);
+    }
+  }, [filePath, generating, paperInfo]);
+
   const closeDocument = useCallback(() => {
     analysisSeq.current += 1;
-    taskRef.current?.destroy().catch(() => {});
-    taskRef.current = null;
-    setDoc(null);
-    setNumPages(0);
+    originalTaskRef.current?.destroy().catch(() => {});
+    translatedTaskRef.current?.destroy().catch(() => {});
+    originalTaskRef.current = null;
+    translatedTaskRef.current = null;
+    setOriginalDoc(null);
+    setTranslatedDoc(null);
+    setView("original");
     setFilePath(null);
     setPage(1);
     setPaperInfo(null);
     setAnalysisError(null);
+    setGenError(null);
+    setGenNotice(null);
+    setProgress(null);
   }, []);
 
   const title = filePath ? baseName(filePath) : "WaveReader";
 
   const paperStatus = (() => {
-    if (!doc) return null;
+    if (!originalDoc) return null;
     if (analysisError) {
       return (
         <span className="paper-badge error" title={analysisError}>
@@ -228,13 +322,44 @@ export default function App() {
         <button className="btn" onClick={() => setSettingsOpen(true)}>
           设置
         </button>
+        {originalDoc && (
+          <button
+            className="btn primary"
+            onClick={generateTranslated}
+            disabled={generating || !paperInfo?.text_extractable}
+            title={
+              paperInfo && !paperInfo.text_extractable
+                ? "该论文没有可提取的文本"
+                : undefined
+            }
+          >
+            {generating ? "生成中…" : "生成译文"}
+          </button>
+        )}
         <span className="file-name" title={filePath ?? undefined}>
           {title}
         </span>
 
         {paperStatus}
 
-        {doc && (
+        {translatedDoc && (
+          <div className="view-toggle">
+            <button
+              className={"btn" + (view === "original" ? " active" : "")}
+              onClick={() => switchView("original")}
+            >
+              原文
+            </button>
+            <button
+              className={"btn" + (view === "translated" ? " active" : "")}
+              onClick={() => switchView("translated")}
+            >
+              译文
+            </button>
+          </div>
+        )}
+
+        {activeDoc && (
           <div className="nav">
             <button className="btn" onClick={() => goToPage(page - 1)} disabled={page <= 1}>
               上一页
@@ -281,9 +406,34 @@ export default function App() {
         </div>
       )}
       {loading && <div className="banner info">正在打开…</div>}
+      {generating && (
+        <div className="banner info">
+          <span>
+            {progress && progress.total > 0
+              ? `${progress.message}（${progress.done}/${progress.total}）`
+              : progress?.message ?? "正在生成译文…"}
+          </span>
+        </div>
+      )}
+      {genNotice && (
+        <div className="banner success">
+          <span>{genNotice}</span>
+          <button className="banner-close" onClick={() => setGenNotice(null)} aria-label="关闭">
+            ×
+          </button>
+        </div>
+      )}
+      {genError && (
+        <div className="banner error" role="alert">
+          <span>{genError}</span>
+          <button className="banner-close" onClick={() => setGenError(null)} aria-label="关闭">
+            ×
+          </button>
+        </div>
+      )}
 
       <main className="reader">
-        {!doc ? (
+        {!activeDoc ? (
           <div className={"empty-state" + (dragActive ? " drag" : "")}>
             <h1>WaveReader</h1>
             <p>打开一个文本型 PDF 论文开始阅读</p>
@@ -320,7 +470,7 @@ export default function App() {
             {Array.from({ length: numPages }, (_, i) => (
               <PdfPage
                 key={i + 1}
-                doc={doc}
+                doc={activeDoc}
                 pageNumber={i + 1}
                 scale={scale}
                 registerRef={registerRef}
@@ -333,7 +483,7 @@ export default function App() {
       {settingsOpen && (
         <SettingsPanel
           onClose={() => setSettingsOpen(false)}
-          sourceLanguage={doc ? paperInfo?.source_language : undefined}
+          sourceLanguage={originalDoc ? paperInfo?.source_language : undefined}
         />
       )}
     </div>

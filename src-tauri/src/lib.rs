@@ -3,7 +3,7 @@ mod sidecar;
 
 use base64::{engine::general_purpose::STANDARD, Engine as _};
 use serde_json::Value;
-use tauri::{Manager, State};
+use tauri::{Emitter, Manager, State};
 
 use settings::{SaveSettingsInput, SettingsView};
 use sidecar::SidecarState;
@@ -43,6 +43,14 @@ fn config_dir(app: &tauri::AppHandle) -> Result<std::path::PathBuf, String> {
     app.path()
         .app_config_dir()
         .map_err(|e| format!("无法定位配置目录：{e}"))
+}
+
+fn translation_cache_dir(app: &tauri::AppHandle) -> Result<std::path::PathBuf, String> {
+    let dir = app
+        .path()
+        .app_cache_dir()
+        .map_err(|e| format!("无法定位缓存目录：{e}"))?;
+    Ok(dir.join("translations"))
 }
 
 fn settings_view(current: &settings::Settings) -> SettingsView {
@@ -103,6 +111,45 @@ async fn test_deepl_connection(
     .map_err(|e| format!("sidecar 任务失败：{e}"))?
 }
 
+#[tauri::command]
+async fn generate_translation(
+    app: tauri::AppHandle,
+    state: State<'_, SidecarState>,
+    path: String,
+    source: Option<String>,
+) -> Result<Value, String> {
+    let current = settings::load_settings(&config_dir(&app)?);
+    let key = if current.engine == "deepl" {
+        settings::deepl_key()
+            .filter(|value| !value.is_empty())
+            .ok_or("请先在设置中填写 DeepL 密钥")?
+    } else {
+        String::new()
+    };
+    let cache_dir = translation_cache_dir(&app)?.to_string_lossy().to_string();
+    let params = serde_json::json!({
+        "path": path,
+        "engine": current.engine,
+        "target_language": current.target_language,
+        "cache_dir": cache_dir,
+        "key": key,
+        "source_language": source,
+    });
+    let handle = state.handle();
+    let emit_app = app.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        handle.call_streaming("generate_translation", params, |note| {
+            if note.get("method").and_then(Value::as_str) == Some("progress") {
+                if let Some(payload) = note.get("params") {
+                    let _ = emit_app.emit("translation-progress", payload.clone());
+                }
+            }
+        })
+    })
+    .await
+    .map_err(|e| format!("sidecar 任务失败：{e}"))?
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     let app = tauri::Builder::default()
@@ -114,7 +161,8 @@ pub fn run() {
             get_settings,
             save_settings,
             clear_deepl_key,
-            test_deepl_connection
+            test_deepl_connection,
+            generate_translation
         ])
         .build(tauri::generate_context!())
         .expect("error while building tauri application");

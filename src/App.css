@@ -163,6 +163,19 @@ body {
   border-color: #2f5edb;
 }
 
+.btn.active {
+  background: #eaf1ff;
+  border-color: #3b6ef5;
+  color: #1f4fbf;
+  font-weight: 600;
+}
+
+.view-toggle {
+  display: flex;
+  gap: 4px;
+  flex: 0 0 auto;
+}
+
 .btn.large {
   padding: 12px 26px;
   font-size: 15px;
@@ -195,6 +208,12 @@ body {
   background: #eaf1ff;
   color: #1f4fbf;
   border-bottom: 1px solid #cadcff;
+}
+
+.banner.success {
+  background: #e8f6ee;
+  color: #1f7a45;
+  border-bottom: 1px solid #bfe5cd;
 }
 
 .banner-close {

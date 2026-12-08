@@ -1,0 +1,130 @@
+import threading
+from concurrent.futures import ThreadPoolExecutor, as_completed
+from dataclasses import dataclass
+from typing import Callable, Dict, List, Optional
+
+import fitz
+
+from . import cache as cache_store
+from .classify import is_translatable
+from .engines import TranslationEngine
+from .paper import PaperError, TextBlock, blocks_from_document, detect_source_language
+from .rebuild import build_translated
+
+Progress = Optional[Callable[[int, int, str], None]]
+
+
+@dataclass(frozen=True)
+class BlockFailure:
+    page_index: int
+    text: str
+    error: str
+
+
+@dataclass(frozen=True)
+class TranslationResult:
+    translated_path: Optional[str]
+    page_count: int
+    total_blocks: int
+    translated_blocks: int
+    cached_blocks: int
+    clipped_blocks: int
+    failures: List[BlockFailure]
+    complete: bool
+
+
+def generate_translation(
+    *,
+    path: str,
+    engine: str,
+    engine_impl: TranslationEngine,
+    target_language: str,
+    cache_root: str,
+    source_language: Optional[str] = None,
+    concurrency: int = 4,
+    min_font_size: float = 6.0,
+    progress: Progress = None,
+) -> TranslationResult:
+    try:
+        doc = fitz.open(path)
+    except Exception as exc:
+        raise PaperError(f"无法打开该 PDF：{exc}") from exc
+    try:
+        blocks = blocks_from_document(doc)
+        page_count = doc.page_count
+        source = source_language or detect_source_language(
+            "\n".join(block.text for block in blocks)
+        )
+        translatable = [block for block in blocks if is_translatable(block)]
+        total = len(translatable)
+
+        directory = cache_store.cache_dir(
+            cache_root, cache_store.paper_id(path), engine, target_language
+        )
+        directory.mkdir(parents=True, exist_ok=True)
+        blocks_file = cache_store.blocks_path(directory)
+        stored = cache_store.load_blocks(blocks_file)
+
+        entries = [
+            (block, cache_store.block_key(block.text, engine, target_language, source))
+            for block in translatable
+        ]
+        blocks_by_key: Dict[str, List[TextBlock]] = {}
+        for block, key in entries:
+            blocks_by_key.setdefault(key, []).append(block)
+
+        cached = sum(1 for _, key in entries if key in stored)
+        pending_keys = [key for key in blocks_by_key if key not in stored]
+        cached_units = len(blocks_by_key) - len(pending_keys)
+        total_units = len(blocks_by_key)
+        if progress:
+            progress(cached_units, total_units, f"缓存命中 {cached} 段")
+
+        failures: List[BlockFailure] = []
+        lock = threading.Lock()
+        done = cached_units
+        if pending_keys:
+            with ThreadPoolExecutor(max_workers=max(1, int(concurrency))) as pool:
+                futures = {
+                    pool.submit(
+                        engine_impl.translate,
+                        blocks_by_key[key][0].text,
+                        target_language,
+                        source,
+                    ): key
+                    for key in pending_keys
+                }
+                for future in as_completed(futures):
+                    key = futures[future]
+                    sample = blocks_by_key[key][0]
+                    try:
+                        translated = future.result()
+                    except Exception as exc:
+                        failures.append(BlockFailure(sample.page_index, sample.text, str(exc)))
+                    else:
+                        with lock:
+                            stored[key] = translated
+                            cache_store.save_blocks(blocks_file, stored)
+                    done += 1
+                    if progress:
+                        progress(done, total_units, f"已翻译 {done} / {total_units} 段")
+
+        translated_blocks = sum(1 for _, key in entries if key in stored)
+        if failures:
+            return TranslationResult(
+                None, page_count, total, translated_blocks, cached, 0, failures, False
+            )
+
+        translations = [
+            (block, stored[key]) for block, key in entries if key in stored
+        ]
+        clipped = build_translated(doc, translations, target_language, min_font_size)
+        output = directory / "translated.pdf"
+        tmp = directory / "translated.tmp.pdf"
+        doc.save(str(tmp))
+        tmp.replace(output)
+        return TranslationResult(
+            str(output), page_count, total, translated_blocks, cached, clipped, [], True
+        )
+    finally:
+        doc.close()
