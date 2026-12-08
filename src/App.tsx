@@ -72,6 +72,7 @@ export default function App() {
   const [analysisError, setAnalysisError] = useState<string | null>(null);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [generating, setGenerating] = useState(false);
+  const [exporting, setExporting] = useState(false);
   const [progress, setProgress] = useState<TranslationProgress | null>(null);
   const [genError, setGenError] = useState<string | null>(null);
   const [genNotice, setGenNotice] = useState<string | null>(null);
@@ -389,6 +390,21 @@ export default function App() {
     }
   }, [filePath, generating, paperInfo, scrollAllToTop]);
 
+  const exportTranslated = useCallback(async () => {
+    if (!filePath || exporting) return;
+    setExporting(true);
+    setGenError(null);
+    setGenNotice(null);
+    try {
+      const saved = await invoke<string | null>("export_translated_paper", { path: filePath });
+      if (saved) setGenNotice(`译文已导出到 ${saved}`);
+    } catch (e) {
+      setGenError(errorMessage(e));
+    } finally {
+      setExporting(false);
+    }
+  }, [filePath, exporting]);
+
   const closeDocument = useCallback(() => {
     analysisSeq.current += 1;
     originalTaskRef.current?.destroy().catch(() => {});
@@ -452,6 +468,16 @@ export default function App() {
             }
           >
             {generating ? "生成中…" : "生成译文"}
+          </button>
+        )}
+        {translatedDoc && (
+          <button
+            className="btn"
+            onClick={exportTranslated}
+            disabled={exporting}
+            title="将译文另存为 PDF"
+          >
+            {exporting ? "导出中…" : "导出译文"}
           </button>
         )}
         <span className="file-name" title={filePath ?? undefined}>
