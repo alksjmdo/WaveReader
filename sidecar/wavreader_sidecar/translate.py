@@ -1,3 +1,4 @@
+import json
 import shutil
 import threading
 from concurrent.futures import ThreadPoolExecutor, as_completed
@@ -14,6 +15,9 @@ from .paper import PaperError, TextBlock, blocks_from_document, detect_source_la
 from .rebuild import build_translated
 
 Progress = Optional[Callable[[int, int, str], None]]
+
+REBUILD_FORMAT = 2
+BUILD_MARKER = "build.json"
 
 
 @dataclass(frozen=True)
@@ -39,6 +43,17 @@ class TranslationResult:
 class CacheStatus:
     cached: bool
     translated_path: Optional[str]
+    needs_rebuild: bool = False
+
+
+def _build_format(directory: Path) -> Optional[int]:
+    marker = directory / BUILD_MARKER
+    try:
+        data = json.loads(marker.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    value = data.get("format")
+    return value if isinstance(value, int) else None
 
 
 def translation_status(
@@ -48,12 +63,12 @@ def translation_status(
         identifier = cache_store.paper_id(path)
     except OSError:
         return CacheStatus(False, None)
-    output = (
-        cache_store.cache_dir(cache_root, identifier, engine, target_language)
-        / "translated.pdf"
-    )
+    directory = cache_store.cache_dir(cache_root, identifier, engine, target_language)
+    output = directory / "translated.pdf"
     if output.exists():
-        return CacheStatus(True, str(output))
+        if _build_format(directory) == REBUILD_FORMAT:
+            return CacheStatus(True, str(output))
+        return CacheStatus(False, None, True)
     return CacheStatus(False, None)
 
 
@@ -170,8 +185,15 @@ def generate_translation(
         clipped = build_translated(doc, translations, target_language, min_font_size)
         output = directory / "translated.pdf"
         tmp = directory / "translated.tmp.pdf"
+        try:
+            doc.subset_fonts()
+        except Exception:
+            pass
         doc.save(str(tmp))
         tmp.replace(output)
+        (directory / BUILD_MARKER).write_text(
+            json.dumps({"format": REBUILD_FORMAT}), encoding="utf-8"
+        )
         return TranslationResult(
             str(output), page_count, total, translated_blocks, cached, clipped, [], True
         )

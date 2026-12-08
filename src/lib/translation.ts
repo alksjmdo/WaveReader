@@ -26,6 +26,7 @@ export interface TranslationProgress {
 export interface CacheStatus {
   cached: boolean;
   translated_path: string | null;
+  needs_rebuild: boolean;
 }
 
 export function translationStatus(path: string): Promise<CacheStatus> {

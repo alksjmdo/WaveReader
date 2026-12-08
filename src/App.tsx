@@ -194,7 +194,12 @@ export default function App() {
           });
         translationStatus(path)
           .then(async (status) => {
-            if (analysisSeq.current !== seq || !status.cached || !status.translated_path) return;
+            if (analysisSeq.current !== seq) return;
+            if (status.needs_rebuild) {
+              setGenNotice("检测到旧版译文，请点击“生成译文”重新排版");
+              return;
+            }
+            if (!status.cached || !status.translated_path) return;
             const translated = await invoke<string>("read_pdf", {
               path: status.translated_path,
             });
