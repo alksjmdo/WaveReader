@@ -1,6 +1,8 @@
+import shutil
 import threading
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Callable, Dict, List, Optional
 
 import fitz
@@ -53,6 +55,33 @@ def translation_status(
     if output.exists():
         return CacheStatus(True, str(output))
     return CacheStatus(False, None)
+
+
+def export_translation(
+    *,
+    path: str,
+    destination: str,
+    engine: str,
+    target_language: str,
+    cache_root: str,
+    translated_path: Optional[str] = None,
+) -> str:
+    cached = translated_path
+    if cached is None:
+        status = translation_status(
+            path=path,
+            engine=engine,
+            target_language=target_language,
+            cache_root=cache_root,
+        )
+        cached = status.translated_path if status.cached else None
+    if not cached or not Path(cached).exists():
+        raise PaperError("尚无可导出的译文，请先生成译文")
+    try:
+        shutil.copyfile(cached, destination)
+    except OSError as exc:
+        raise PaperError(f"无法写入文件：{exc}") from exc
+    return destination
 
 
 def generate_translation(

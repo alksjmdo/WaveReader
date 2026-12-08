@@ -182,37 +182,12 @@ async fn export_translated_paper(
     app: tauri::AppHandle,
     state: State<'_, SidecarState>,
     path: String,
+    translated_path: String,
 ) -> Result<Option<String>, String> {
     let current = settings::load_settings(&config_dir(&app)?);
     let cache_dir = translation_cache_dir(&app)?.to_string_lossy().to_string();
     let source = std::path::PathBuf::from(&path);
     let default_name = export::default_file_name(&source, &current.target_language);
-    let params = serde_json::json!({
-        "path": path,
-        "engine": current.engine,
-        "target_language": current.target_language,
-        "cache_dir": cache_dir,
-    });
-    let handle = state.handle();
-    let status = tauri::async_runtime::spawn_blocking(move || {
-        handle.call("translation_status", params)
-    })
-    .await
-    .map_err(|e| format!("sidecar 任务失败：{e}"))??;
-
-    let cached = status
-        .get("cached")
-        .and_then(Value::as_bool)
-        .unwrap_or(false);
-    let translated_path = status
-        .get("translated_path")
-        .and_then(Value::as_str)
-        .map(str::to_string);
-    let translated_path = match (cached, translated_path) {
-        (true, Some(path)) => path,
-        _ => return Err("尚无可导出的译文，请先生成译文".into()),
-    };
-
     let mut dialog = rfd::FileDialog::new()
         .add_filter("PDF", &["pdf"])
         .set_file_name(default_name);
@@ -222,13 +197,21 @@ async fn export_translated_paper(
     let Some(chosen) = dialog.save_file() else {
         return Ok(None);
     };
-    let destination = if chosen.extension().is_none() {
-        chosen.with_extension("pdf")
-    } else {
-        chosen
-    };
-    export::export(std::path::Path::new(&translated_path), &destination)?;
-    Ok(Some(destination.to_string_lossy().to_string()))
+    let destination = export::pdf_destination(chosen);
+    let destination_string = destination.to_string_lossy().to_string();
+    let params = serde_json::json!({
+        "path": path,
+        "destination": destination_string,
+        "engine": current.engine,
+        "target_language": current.target_language,
+        "cache_dir": cache_dir,
+        "translated_path": translated_path,
+    });
+    let handle = state.handle();
+    tauri::async_runtime::spawn_blocking(move || handle.call("export_translation", params))
+        .await
+        .map_err(|e| format!("导出任务失败：{e}"))??;
+    Ok(Some(destination_string))
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]

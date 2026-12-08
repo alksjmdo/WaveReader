@@ -60,6 +60,7 @@ function scrollPaneTo(container: HTMLDivElement, top: number) {
 export default function App() {
   const [originalDoc, setOriginalDoc] = useState<PDFDocumentProxy | null>(null);
   const [translatedDoc, setTranslatedDoc] = useState<PDFDocumentProxy | null>(null);
+  const [translatedPath, setTranslatedPath] = useState<string | null>(null);
   const [view, setView] = useState<View>("original");
   const [filePath, setFilePath] = useState<string | null>(null);
   const [page, setPage] = useState(1);
@@ -178,6 +179,7 @@ export default function App() {
         translatedTaskRef.current = null;
         setOriginalDoc(loaded);
         setTranslatedDoc(null);
+        setTranslatedPath(null);
         setView("original");
         setFilePath(path);
         setPage(1);
@@ -205,6 +207,7 @@ export default function App() {
             translatedTaskRef.current?.destroy().catch(() => {});
             translatedTaskRef.current = task;
             setTranslatedDoc(loaded);
+            setTranslatedPath(status.translated_path);
             setGenNotice("已找到本地译文，可切换到“译文”查看");
           })
           .catch(() => {});
@@ -372,6 +375,7 @@ export default function App() {
       translatedTaskRef.current?.destroy().catch(() => {});
       translatedTaskRef.current = task;
       setTranslatedDoc(loaded);
+      setTranslatedPath(result.translated_path);
       setView("translated");
       setPage(1);
       setGenNotice(
@@ -391,19 +395,22 @@ export default function App() {
   }, [filePath, generating, paperInfo, scrollAllToTop]);
 
   const exportTranslated = useCallback(async () => {
-    if (!filePath || exporting) return;
+    if (!filePath || !translatedPath || exporting) return;
     setExporting(true);
     setGenError(null);
     setGenNotice(null);
     try {
-      const saved = await invoke<string | null>("export_translated_paper", { path: filePath });
+      const saved = await invoke<string | null>("export_translated_paper", {
+        path: filePath,
+        translatedPath,
+      });
       if (saved) setGenNotice(`译文已导出到 ${saved}`);
     } catch (e) {
       setGenError(errorMessage(e));
     } finally {
       setExporting(false);
     }
-  }, [filePath, exporting]);
+  }, [filePath, translatedPath, exporting]);
 
   const closeDocument = useCallback(() => {
     analysisSeq.current += 1;
@@ -413,6 +420,7 @@ export default function App() {
     translatedTaskRef.current = null;
     setOriginalDoc(null);
     setTranslatedDoc(null);
+    setTranslatedPath(null);
     setView("original");
     setFilePath(null);
     setPage(1);
@@ -470,7 +478,7 @@ export default function App() {
             {generating ? "生成中…" : "生成译文"}
           </button>
         )}
-        {translatedDoc && (
+        {translatedDoc && translatedPath && (
           <button
             className="btn"
             onClick={exportTranslated}

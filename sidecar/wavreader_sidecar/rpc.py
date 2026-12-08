@@ -78,6 +78,18 @@ def _dispatch(
             target_language=_require_string(params, "target_language"),
             cache_root=_require_string(params, "cache_dir"),
         )
+    if method == "export_translation":
+        translated_path = params.get("translated_path")
+        return facade.export_translation(
+            path=_require_string(params, "path"),
+            destination=_require_string(params, "destination"),
+            engine=_require_string(params, "engine"),
+            target_language=_require_string(params, "target_language"),
+            cache_root=_require_string(params, "cache_dir"),
+            translated_path=translated_path
+            if isinstance(translated_path, str) and translated_path
+            else None,
+        )
     if method == "generate_translation":
         path = _require_string(params, "path")
         engine = _require_string(params, "engine")
