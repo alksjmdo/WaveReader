@@ -7,6 +7,7 @@ import { loadPdfFromBase64 } from "./lib/pdf";
 import { languageName, openPaper, totalTextBlocks, type PaperInfo } from "./lib/paper";
 import {
   generateTranslation,
+  translationStatus,
   type TranslationProgress,
 } from "./lib/translation";
 import { PdfPage } from "./components/PdfPage";
@@ -88,6 +89,10 @@ export default function App() {
     else pageRefs.current.delete(pageNumber);
   }, []);
 
+  const scrollToTop = useCallback(() => {
+    requestAnimationFrame(() => scrollRef.current?.scrollTo({ top: 0 }));
+  }, []);
+
   const loadFromPath = useCallback(
     async (path: string) => {
       const seq = ++analysisSeq.current;
@@ -122,6 +127,24 @@ export default function App() {
           .catch((e) => {
             if (analysisSeq.current === seq) setAnalysisError(errorMessage(e));
           });
+        translationStatus(path)
+          .then(async (status) => {
+            if (analysisSeq.current !== seq || !status.cached || !status.translated_path) return;
+            const translated = await invoke<string>("read_pdf", {
+              path: status.translated_path,
+            });
+            const task = loadPdfFromBase64(translated);
+            const loaded = await task.promise;
+            if (analysisSeq.current !== seq) {
+              task.destroy().catch(() => {});
+              return;
+            }
+            translatedTaskRef.current?.destroy().catch(() => {});
+            translatedTaskRef.current = task;
+            setTranslatedDoc(loaded);
+            setGenNotice("已找到本地译文，可切换到“译文”查看");
+          })
+          .catch(() => {});
       } catch (e) {
         setError(errorMessage(e));
       } finally {
@@ -226,9 +249,9 @@ export default function App() {
       if (next === "translated" && !translatedDoc) return;
       setView(next);
       setPage(1);
-      requestAnimationFrame(() => scrollRef.current?.scrollTo({ top: 0 }));
+      scrollToTop();
     },
-    [translatedDoc],
+    [translatedDoc, scrollToTop],
   );
 
   const generateTranslated = useCallback(async () => {
@@ -262,14 +285,14 @@ export default function App() {
             ? "已载入本地缓存的译文"
             : `译文已生成 · 共 ${result.translated_blocks} 段`,
       );
-      requestAnimationFrame(() => scrollRef.current?.scrollTo({ top: 0 }));
+      scrollToTop();
     } catch (e) {
       setGenError(errorMessage(e));
     } finally {
       setGenerating(false);
       setProgress(null);
     }
-  }, [filePath, generating, paperInfo]);
+  }, [filePath, generating, paperInfo, scrollToTop]);
 
   const closeDocument = useCallback(() => {
     analysisSeq.current += 1;

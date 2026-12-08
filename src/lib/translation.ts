@@ -23,6 +23,15 @@ export interface TranslationProgress {
   message: string;
 }
 
+export interface CacheStatus {
+  cached: boolean;
+  translated_path: string | null;
+}
+
+export function translationStatus(path: string): Promise<CacheStatus> {
+  return invoke<CacheStatus>("translated_cache_status", { path });
+}
+
 export function generateTranslation(
   path: string,
   sourceLanguage?: string,

@@ -3,8 +3,9 @@ from typing import Optional
 from .deepl import DeepLError, create_engine
 from .engines import ConnectionResult, TranslationEngine
 from .paper import PaperInfo, extract_paper
-from .translate import TranslationResult
+from .translate import CacheStatus, TranslationResult
 from .translate import generate_translation as run_translation
+from .translate import translation_status as lookup_status
 
 
 class CoreFacade:
@@ -47,4 +48,19 @@ class CoreFacade:
             concurrency=concurrency,
             min_font_size=min_font_size,
             progress=progress,
+        )
+
+    def translation_status(
+        self,
+        *,
+        path: str,
+        engine: str,
+        target_language: str,
+        cache_root: str,
+    ) -> CacheStatus:
+        return lookup_status(
+            path=path,
+            engine=engine,
+            target_language=target_language,
+            cache_root=cache_root,
         )

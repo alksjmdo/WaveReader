@@ -18,7 +18,7 @@ def font_for_target(target_language: str) -> str:
     return FONT_BY_TARGET.get(target_language, DEFAULT_FONT)
 
 
-def _insert_fitted(
+def _insert_full_text(
     page: "fitz.Page",
     rect: "fitz.Rect",
     text: str,
@@ -32,7 +32,7 @@ def _insert_fitted(
             rect, text, fontname=fontname, fontsize=size, color=(0, 0, 0)
         )
         if spare >= 0:
-            return False
+            return True
         size -= 0.5
 
     clipped = text
@@ -49,7 +49,7 @@ def _insert_fitted(
         fill=MARKER_COLOR,
         width=0.5,
     )
-    return True
+    return False
 
 
 def build_translated(
@@ -75,7 +75,7 @@ def build_translated(
             graphics=fitz.PDF_REDACT_LINE_ART_NONE,
         )
         for block, translated in items:
-            if _insert_fitted(
+            if not _insert_full_text(
                 page,
                 fitz.Rect(block.bbox),
                 translated,

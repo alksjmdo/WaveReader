@@ -144,6 +144,39 @@ def test_generate_invalidates_cache_when_target_language_changes(
     assert len(stub_engine.calls) > calls_after_first
 
 
+def test_generate_invalidates_cache_when_engine_changes(
+    facade, rich_paper, stub_engine, tmp_path
+):
+    generate(facade, rich_paper, str(tmp_path), engine="deepl")
+    calls_after_first = len(stub_engine.calls)
+
+    generate(facade, rich_paper, str(tmp_path), engine="deepl-alt")
+
+    assert len(stub_engine.calls) > calls_after_first
+
+
+def test_translation_status_reflects_cache(facade, rich_paper, tmp_path):
+    before = facade.translation_status(
+        path=rich_paper,
+        engine="deepl",
+        target_language="zh-CN",
+        cache_root=str(tmp_path),
+    )
+    assert before.cached is False
+    assert before.translated_path is None
+
+    generate(facade, rich_paper, str(tmp_path))
+
+    after = facade.translation_status(
+        path=rich_paper,
+        engine="deepl",
+        target_language="zh-CN",
+        cache_root=str(tmp_path),
+    )
+    assert after.cached is True
+    assert after.translated_path
+
+
 def test_generate_retries_only_unfinished_blocks(rich_paper, tmp_path):
     flaky = FlakyEngine("generalize")
     facade = CoreFacade(engine=flaky)

@@ -150,6 +150,30 @@ async fn generate_translation(
     .map_err(|e| format!("sidecar 任务失败：{e}"))?
 }
 
+#[tauri::command]
+async fn translated_cache_status(
+    app: tauri::AppHandle,
+    state: State<'_, SidecarState>,
+    path: String,
+) -> Result<Value, String> {
+    let current = settings::load_settings(&config_dir(&app)?);
+    let cache_dir = translation_cache_dir(&app)?.to_string_lossy().to_string();
+    let handle = state.handle();
+    tauri::async_runtime::spawn_blocking(move || {
+        handle.call(
+            "translation_status",
+            serde_json::json!({
+                "path": path,
+                "engine": current.engine,
+                "target_language": current.target_language,
+                "cache_dir": cache_dir,
+            }),
+        )
+    })
+    .await
+    .map_err(|e| format!("sidecar 任务失败：{e}"))?
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     let app = tauri::Builder::default()
@@ -162,7 +186,8 @@ pub fn run() {
             save_settings,
             clear_deepl_key,
             test_deepl_connection,
-            generate_translation
+            generate_translation,
+            translated_cache_status
         ])
         .build(tauri::generate_context!())
         .expect("error while building tauri application");

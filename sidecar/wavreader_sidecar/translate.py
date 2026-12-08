@@ -33,6 +33,28 @@ class TranslationResult:
     complete: bool
 
 
+@dataclass(frozen=True)
+class CacheStatus:
+    cached: bool
+    translated_path: Optional[str]
+
+
+def translation_status(
+    *, path: str, engine: str, target_language: str, cache_root: str
+) -> CacheStatus:
+    try:
+        identifier = cache_store.paper_id(path)
+    except OSError:
+        return CacheStatus(False, None)
+    output = (
+        cache_store.cache_dir(cache_root, identifier, engine, target_language)
+        / "translated.pdf"
+    )
+    if output.exists():
+        return CacheStatus(True, str(output))
+    return CacheStatus(False, None)
+
+
 def generate_translation(
     *,
     path: str,
@@ -75,14 +97,12 @@ def generate_translation(
 
         cached = sum(1 for _, key in entries if key in stored)
         pending_keys = [key for key in blocks_by_key if key not in stored]
-        cached_units = len(blocks_by_key) - len(pending_keys)
-        total_units = len(blocks_by_key)
         if progress:
-            progress(cached_units, total_units, f"缓存命中 {cached} 段")
+            progress(cached, total, f"缓存命中 {cached} 段")
 
         failures: List[BlockFailure] = []
         lock = threading.Lock()
-        done = cached_units
+        done = cached
         if pending_keys:
             with ThreadPoolExecutor(max_workers=max(1, int(concurrency))) as pool:
                 futures = {
@@ -105,9 +125,9 @@ def generate_translation(
                         with lock:
                             stored[key] = translated
                             cache_store.save_blocks(blocks_file, stored)
-                    done += 1
+                    done += len(blocks_by_key[key])
                     if progress:
-                        progress(done, total_units, f"已翻译 {done} / {total_units} 段")
+                        progress(done, total, f"已翻译 {done} / {total} 段")
 
         translated_blocks = sum(1 for _, key in entries if key in stored)
         if failures:

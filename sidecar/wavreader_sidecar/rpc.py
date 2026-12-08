@@ -50,7 +50,7 @@ def _generate_progress(
         return None
 
     def progress(done: int, total: int, message: str) -> None:
-        notify({"type": "progress", "done": done, "total": total, "message": message})
+        notify({"done": done, "total": total, "message": message})
 
     return progress
 
@@ -71,6 +71,13 @@ def _dispatch(
         if not isinstance(key, str):
             raise RpcError(INVALID_PARAMS, "缺少 key 参数")
         return facade.test_connection(engine, key)
+    if method == "translation_status":
+        return facade.translation_status(
+            path=_require_string(params, "path"),
+            engine=_require_string(params, "engine"),
+            target_language=_require_string(params, "target_language"),
+            cache_root=_require_string(params, "cache_dir"),
+        )
     if method == "generate_translation":
         path = _require_string(params, "path")
         engine = _require_string(params, "engine")
