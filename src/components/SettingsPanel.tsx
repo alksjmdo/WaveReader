@@ -166,7 +166,7 @@ export function SettingsPanel({ onClose, sourceLanguage }: SettingsPanelProps) {
               <span>翻译引擎</span>
               <select value={engine} onChange={(event) => onEngineChange(event.target.value)}>
                 <option value="deepl">DeepL</option>
-                <option value="argos">Argos（离线）</option>
+                <option value={ARGOS_ENGINE}>Argos（离线）</option>
                 <option value="llm" disabled>
                   LLM（即将支持）
                 </option>

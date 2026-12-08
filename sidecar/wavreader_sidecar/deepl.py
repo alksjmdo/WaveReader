@@ -4,7 +4,7 @@ import urllib.request
 from typing import Callable, Dict, Optional, Tuple
 
 from .argos import ArgosEngine
-from .argos_model import ArgosError
+from .argos_model import ARGOS_ENGINE, ArgosError
 from .engines import ConnectionResult
 
 FREE_HOST = "https://api-free.deepl.com"
@@ -118,7 +118,7 @@ def create_engine(name: str, key: str = "", model_dir: Optional[str] = None):
         if not key.strip():
             raise DeepLError("请先填写 DeepL 密钥")
         return DeepLEngine(key)
-    if name == "argos":
+    if name == ARGOS_ENGINE:
         if not model_dir:
             raise ArgosError("离线模型尚未准备，请重新安装 WaveReader")
         return ArgosEngine(model_dir)

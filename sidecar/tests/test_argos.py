@@ -4,6 +4,7 @@ import types
 
 import pytest
 
+from argos_helpers import write_model_tree
 from wavreader_sidecar.argos import ArgosEngine, postprocess_text, split_sentences
 from wavreader_sidecar.argos_model import ArgosError
 
@@ -12,14 +13,7 @@ REAL_MODEL_DIR = os.environ.get("WAVREADER_ARGOS_MODEL_DIR")
 
 def test_connection_reports_bundled_model(tmp_path):
     model = tmp_path / "1.9"
-    (model / "model").mkdir(parents=True)
-    (model / "metadata.json").write_text(
-        '{"package_version":"1.9","from_code":"en","to_code":"zh"}', encoding="utf-8"
-    )
-    (model / "model" / "config.json").write_text("{}", encoding="utf-8")
-    (model / "model" / "model.bin").write_bytes(b"bin")
-    (model / "model" / "shared_vocabulary.json").write_text("{}", encoding="utf-8")
-    (model / "sentencepiece.model").write_bytes(b"sp")
+    write_model_tree(model)
 
     result = ArgosEngine(str(model)).test_connection()
 

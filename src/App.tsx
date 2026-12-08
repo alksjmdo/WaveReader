@@ -215,7 +215,9 @@ export default function App() {
             setTranslatedPath(status.translated_path);
             setGenNotice("已找到本地译文，可切换到“译文”查看");
           })
-          .catch(() => {});
+          .catch((e) => {
+            if (analysisSeq.current === seq) setGenError(errorMessage(e));
+          });
       } catch (e) {
         setError(errorMessage(e));
       } finally {

@@ -3,8 +3,10 @@ import time
 
 import pytest
 
+from pathlib import Path
+
 from wavreader_sidecar import CoreFacade
-from wavreader_sidecar.argos_model import cache_identity
+from wavreader_sidecar.argos_model import ArgosError, cache_identity
 from wavreader_sidecar.cache import cache_dir
 from wavreader_sidecar.cache import paper_id
 from wavreader_sidecar.paper import PaperError
@@ -153,3 +155,19 @@ def test_status_without_model_directory_is_not_cached(facade, rich_paper, tmp_pa
 
     assert status.cached is False
     assert status.translated_path is None
+
+
+def test_status_with_corrupt_model_surfaces_error(facade, rich_paper, tmp_path, fake_argos_model):
+    metadata = Path(fake_argos_model) / "metadata.json"
+    metadata.write_text(
+        '{"package_version":"2.0","from_code":"en","to_code":"zh"}', encoding="utf-8"
+    )
+
+    with pytest.raises(ArgosError):
+        facade.translation_status(
+            path=rich_paper,
+            engine="argos",
+            target_language="zh-CN",
+            cache_root=str(tmp_path),
+            argos_model_dir=fake_argos_model,
+        )

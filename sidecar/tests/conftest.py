@@ -1,8 +1,7 @@
-import json
-
 import fitz
 import pytest
 
+from argos_helpers import write_model_tree
 from wavreader_sidecar.engines import StubEngine
 from wavreader_sidecar.facade import CoreFacade
 
@@ -133,20 +132,5 @@ def facade(stub_engine: StubEngine) -> CoreFacade:
 @pytest.fixture
 def fake_argos_model(tmp_path) -> str:
     model = tmp_path / "argos-model" / "1.9"
-    (model / "model").mkdir(parents=True)
-    (model / "metadata.json").write_text(
-        json.dumps(
-            {
-                "package_version": "1.9",
-                "argos_version": "1.9.0",
-                "from_code": "en",
-                "to_code": "zh",
-            }
-        ),
-        encoding="utf-8",
-    )
-    (model / "model" / "config.json").write_text("{}", encoding="utf-8")
-    (model / "model" / "model.bin").write_bytes(b"fake-bin")
-    (model / "model" / "shared_vocabulary.json").write_text("{}", encoding="utf-8")
-    (model / "sentencepiece.model").write_bytes(b"fake-sp")
+    write_model_tree(model)
     return str(model)

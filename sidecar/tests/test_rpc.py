@@ -58,6 +58,7 @@ def test_rpc_generate_translation_emits_progress(facade, rich_paper, tmp_path):
 
 
 def test_rpc_ensure_argos_model_returns_version(facade, fake_argos_model):
+    events = []
     response = handle_request(
         facade,
         {
@@ -66,10 +67,13 @@ def test_rpc_ensure_argos_model_returns_version(facade, fake_argos_model):
             "method": "ensure_argos_model",
             "params": {"archive": "unused.argosmodel", "model_dir": fake_argos_model},
         },
+        notify=events.append,
     )
 
     assert response["result"]["version"] == "1.9"
     assert response["result"]["path"] == fake_argos_model
+    assert any("准备离线模型" in event["message"] for event in events)
+    assert any("就绪" in event["message"] for event in events)
 
 
 def test_rpc_argos_connection_reports_model_version(fake_argos_model):

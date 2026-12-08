@@ -76,10 +76,20 @@ def _dispatch(
             raise RpcError(INVALID_PARAMS, "model_dir 必须是字符串")
         return facade.test_connection(engine, key, model_dir=model_dir)
     if method == "ensure_argos_model":
-        return facade.ensure_argos_model(
-            _require_string(params, "archive"),
-            _require_string(params, "model_dir"),
-        )
+        archive = _require_string(params, "archive")
+        model_dir = _require_string(params, "model_dir")
+        if notify:
+            notify({"done": 0, "total": 0, "message": "正在准备离线模型…"})
+        info = facade.ensure_argos_model(archive, model_dir)
+        if notify:
+            notify(
+                {
+                    "done": 0,
+                    "total": 0,
+                    "message": f"离线模型已就绪（en→zh {info.version}）",
+                }
+            )
+        return info
     if method == "translation_status":
         argos_model_dir = params.get("argos_model_dir")
         return facade.translation_status(

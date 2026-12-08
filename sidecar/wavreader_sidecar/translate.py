@@ -9,7 +9,7 @@ from typing import Callable, Dict, List, Optional
 import fitz
 
 from . import cache as cache_store
-from .argos_model import ArgosError, cache_identity, inspect_model
+from .argos_model import ARGOS_ENGINE, ArgosError, cache_identity, inspect_model
 from .classify import is_translatable
 from .engines import TranslationEngine
 from .paper import PaperError, TextBlock, blocks_from_document, detect_source_language
@@ -57,14 +57,16 @@ def _build_format(directory: Path) -> Optional[int]:
     return value if isinstance(value, int) else None
 
 
-def _argos_cache_engine(engine: str, model_dir: Optional[str]) -> Optional[str]:
-    if engine != "argos":
+def _argos_cache_key(engine: str, model_dir: Optional[str]) -> Optional[str]:
+    if engine != ARGOS_ENGINE:
         return engine
     if not model_dir:
         return None
     try:
         info = inspect_model(model_dir)
     except ArgosError:
+        if Path(model_dir).exists():
+            raise
         return None
     return cache_identity(info.version)
 
@@ -77,7 +79,7 @@ def translation_status(
     cache_root: str,
     argos_model_dir: Optional[str] = None,
 ) -> CacheStatus:
-    cache_engine = _argos_cache_engine(engine, argos_model_dir)
+    cache_engine = _argos_cache_key(engine, argos_model_dir)
     if cache_engine is None:
         return CacheStatus(False, None)
     try:
@@ -133,8 +135,9 @@ def generate_translation(
     concurrency: int = 4,
     min_font_size: float = 6.0,
     progress: Progress = None,
+    engine_name: Optional[str] = None,
 ) -> TranslationResult:
-    is_argos = engine == "argos" or engine.startswith("argos-")
+    is_argos = (engine_name or engine) == ARGOS_ENGINE
     if is_argos and target_language != "zh-CN":
         raise PaperError("Argos 离线引擎仅支持译成简体中文（zh-CN）")
     try:

@@ -1,6 +1,12 @@
 from typing import Optional
 
-from .argos_model import ArgosError, cache_identity, ensure_argos_model, inspect_model
+from .argos_model import (
+    ARGOS_ENGINE,
+    ArgosError,
+    cache_identity,
+    ensure_argos_model,
+    inspect_model,
+)
 from .deepl import DeepLError, create_engine
 from .engines import ConnectionResult, TranslationEngine
 from .paper import PaperInfo, extract_paper
@@ -50,7 +56,7 @@ class CoreFacade:
         argos_model_dir: Optional[str] = None,
     ) -> TranslationResult:
         engine_id = engine
-        if engine == "argos":
+        if engine == ARGOS_ENGINE:
             if not argos_model_dir:
                 raise ArgosError("未找到离线模型目录，请重新安装 WaveReader")
             if progress:
@@ -64,7 +70,7 @@ class CoreFacade:
             engine_impl = (
                 self._engine
                 if self._engine is not None
-                else create_engine("argos", model_dir=str(info.path))
+                else create_engine(ARGOS_ENGINE, model_dir=str(info.path))
             )
             concurrency = 1
             if progress:
@@ -83,6 +89,7 @@ class CoreFacade:
             concurrency=concurrency,
             min_font_size=min_font_size,
             progress=progress,
+            engine_name=engine,
         )
 
     def translation_status(

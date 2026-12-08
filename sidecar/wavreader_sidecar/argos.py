@@ -74,7 +74,7 @@ def split_sentences(text: str) -> List[str]:
 def postprocess_text(text: str) -> str:
     text = re.sub(rf"\s+([{_CJK_PUNCTUATION}])", r"\1", text)
     text = re.sub(r"([，。！？；：、])\s+", r"\1", text)
-    text = re.sub(r"([，。！？；：、])\1+", r"\1", text)
+    text = re.sub(r"([，。！？；：、”）》】])\1+", r"\1", text)
     text = re.sub(r"\s{2,}", " ", text)
     return text.strip()
 

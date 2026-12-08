@@ -6,6 +6,7 @@ import zipfile
 from dataclasses import dataclass
 from pathlib import Path
 
+ARGOS_ENGINE = "argos"
 EXPECTED_VERSION = "1.9"
 EXPECTED_FROM = "en"
 EXPECTED_TO = "zh"

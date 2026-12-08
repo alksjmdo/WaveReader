@@ -8,7 +8,7 @@ use base64::{Engine as _, engine::general_purpose::STANDARD};
 use serde_json::Value;
 use tauri::{Emitter, Manager, State};
 
-use settings::{SaveSettingsInput, SettingsView};
+use settings::{ARGOS_ENGINE, SaveSettingsInput, SettingsView};
 use sidecar::SidecarState;
 
 #[tauri::command]
@@ -53,6 +53,7 @@ fn translation_cache_dir(app: &tauri::AppHandle) -> Result<std::path::PathBuf, S
     Ok(dir.join("translations"))
 }
 
+const ARGOS_MODEL_VERSION: &str = "1.9";
 const ARGOS_ARCHIVE: &str = "argos-models/translate-en_zh-1_9.argosmodel";
 
 fn argos_archive(app: &tauri::AppHandle) -> Result<PathBuf, String> {
@@ -76,7 +77,7 @@ fn argos_model_dir(app: &tauri::AppHandle) -> Result<PathBuf, String> {
         .path()
         .app_data_dir()
         .map_err(|e| format!("无法定位应用数据目录：{e}"))?;
-    Ok(dir.join("argos").join("en_zh").join("1.9"))
+    Ok(dir.join("argos").join("en_zh").join(ARGOS_MODEL_VERSION))
 }
 
 fn settings_view(current: &settings::Settings) -> SettingsView {
@@ -126,7 +127,7 @@ async fn test_engine_connection(
     engine: String,
     key: Option<String>,
 ) -> Result<Value, String> {
-    if engine == "argos" {
+    if engine == ARGOS_ENGINE {
         let archive = argos_archive(&app)?.to_string_lossy().to_string();
         let model_dir = argos_model_dir(&app)?.to_string_lossy().to_string();
         let handle = state.handle();
@@ -138,7 +139,7 @@ async fn test_engine_connection(
             handle.call(
                 "test_connection",
                 serde_json::json!({
-                    "engine": "argos",
+                    "engine": ARGOS_ENGINE,
                     "key": "",
                     "model_dir": model_dir,
                 }),
@@ -191,7 +192,7 @@ async fn generate_translation(
         "key": key,
         "source_language": source,
     });
-    if current.engine == "argos" {
+    if current.engine == ARGOS_ENGINE {
         params["argos_archive"] =
             serde_json::json!(argos_archive(&app)?.to_string_lossy().to_string());
         params["argos_model_dir"] =
@@ -226,7 +227,7 @@ async fn translated_cache_status(
         "target_language": current.target_language,
         "cache_dir": cache_dir,
     });
-    if current.engine == "argos" {
+    if current.engine == ARGOS_ENGINE {
         params["argos_model_dir"] =
             serde_json::json!(argos_model_dir(&app)?.to_string_lossy().to_string());
     }
@@ -266,7 +267,7 @@ async fn export_translated_paper(
         "cache_dir": cache_dir,
         "translated_path": translated_path,
     });
-    if current.engine == "argos" {
+    if current.engine == ARGOS_ENGINE {
         params["argos_model_dir"] =
             serde_json::json!(argos_model_dir(&app)?.to_string_lossy().to_string());
     }

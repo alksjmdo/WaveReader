@@ -3,6 +3,8 @@ use std::path::Path;
 
 use serde::{Deserialize, Serialize};
 
+pub const ARGOS_ENGINE: &str = "argos";
+
 const KEYRING_SERVICE: &str = "WaveReader";
 const KEYRING_USER: &str = "DeepL API key";
 
@@ -47,7 +49,7 @@ pub struct SaveSettingsInput {
 }
 
 pub fn normalize_target_language(engine: &str, target_language: &str) -> String {
-    if engine == "argos" {
+    if engine == ARGOS_ENGINE {
         "zh-CN".to_string()
     } else {
         target_language.to_string()
