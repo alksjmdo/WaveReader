@@ -4,7 +4,7 @@
 
 **Blocked by:** None
 
-**Status:** ready-for-agent
+**Status:** resolved
 
 ## Context
 
@@ -26,9 +26,14 @@
 
 ## Acceptance
 
-- [ ] `LLMEngine.translate` returns cleaned translated text for a faked success response and never mutates the text beyond wrapper cleanup.
-- [ ] Outgoing payload has exactly `model` and `messages`; blank key omits the `Authorization` header.
-- [ ] Retry happens twice only for 429/5xx/network errors; 400/401/403/404 fail after one attempt with a clear Chinese message.
-- [ ] `test_connection` reports success and failure through `ConnectionResult`.
-- [ ] `llm_engine_id(model)` returns `llm@<slug>@v1`; slug tests pass.
-- [ ] `create_engine("llm", ...)` replaces the old "LLM 引擎尚未支持" error for both missing settings and valid settings.
+- [x] `LLMEngine.translate` returns cleaned translated text for a faked success response and never mutates the text beyond wrapper cleanup.
+- [x] Outgoing payload has exactly `model` and `messages`; blank key omits the `Authorization` header.
+- [x] Retry happens twice only for 429/5xx/network errors; 400/401/403/404 fail after one attempt with a clear Chinese message.
+- [x] `test_connection` reports success and failure through `ConnectionResult`.
+- [x] `llm_engine_id(model)` returns `llm@<slug>@v1`; slug tests pass.
+- [x] `create_engine("llm", ...)` replaces the old "LLM 引擎尚未支持" error for both missing settings and valid settings.
+
+## Comments
+
+- Worker 完成（commit `444d854`），`scripts/check.ps1` 全通过（pytest 154 passed, 1 skipped）。
+- 两轴 review：Standards OK with notes（P2：transport 与 deepl 重复、语言码表三处平行、LLMError 分发需在各入口各加一处、尾部死代码）；Spec OK with notes（P2：HttpTransport 三元组扩展、Base URL 去尾斜杠与 verbatim 字面差异、test_connection 复用重试最多 3 次、ledger 未纳入 data 边界声明）。均不阻塞合并。
