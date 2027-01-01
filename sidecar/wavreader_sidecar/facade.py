@@ -9,7 +9,7 @@ from .argos_model import (
 )
 from .deepl import DeepLError, create_engine
 from .engines import ConnectionResult, TranslationEngine
-from .llm import LLMError
+from .llm import LLMError, llm_engine_id
 from .paper import PaperInfo, extract_paper
 from .translate import CacheStatus, TranslationResult
 from .translate import export_translation as run_export
@@ -60,6 +60,8 @@ class CoreFacade:
         target_language: str,
         cache_root: str,
         key: str = "",
+        base_url: str = "",
+        model: str = "",
         source_language: Optional[str] = None,
         concurrency: int = 4,
         min_font_size: float = 6.0,
@@ -87,6 +89,16 @@ class CoreFacade:
             concurrency = 1
             if progress:
                 progress(0, 0, f"离线模型已就绪（en→zh {info.version}）")
+        elif engine == "llm":
+            engine_impl = (
+                self._engine
+                if self._engine is not None
+                else create_engine(
+                    engine, key, base_url=base_url, model=model
+                )
+            )
+            effective_model = model or getattr(engine_impl, "model", "")
+            engine_id = llm_engine_id(effective_model)
         else:
             engine_impl = (
                 self._engine if self._engine is not None else create_engine(engine, key)
@@ -102,6 +114,7 @@ class CoreFacade:
             min_font_size=min_font_size,
             progress=progress,
             engine_name=engine,
+            model=model,
         )
 
     def translation_status(
@@ -112,6 +125,7 @@ class CoreFacade:
         target_language: str,
         cache_root: str,
         argos_model_dir: Optional[str] = None,
+        model: Optional[str] = None,
     ) -> CacheStatus:
         return lookup_status(
             path=path,
@@ -119,6 +133,7 @@ class CoreFacade:
             target_language=target_language,
             cache_root=cache_root,
             argos_model_dir=argos_model_dir,
+            model=model or getattr(self._engine, "model", None),
         )
 
     def export_translation(
@@ -131,6 +146,7 @@ class CoreFacade:
         cache_root: str,
         translated_path: Optional[str] = None,
         argos_model_dir: Optional[str] = None,
+        model: Optional[str] = None,
     ) -> str:
         return run_export(
             path=path,
@@ -140,4 +156,5 @@ class CoreFacade:
             cache_root=cache_root,
             translated_path=translated_path,
             argos_model_dir=argos_model_dir,
+            model=model or getattr(self._engine, "model", None),
         )

@@ -4,21 +4,29 @@ import threading
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Callable, Dict, List, Optional
+from typing import Callable, Dict, List, Optional, Tuple
 
 import fitz
 
 from . import cache as cache_store
+from . import llm as llm_module
 from .argos_model import ARGOS_ENGINE, ArgosError, cache_identity, inspect_model
 from .classify import is_translatable
 from .engines import TranslationEngine
 from .paper import PaperError, TextBlock, blocks_from_document, detect_source_language
 from .rebuild import build_translated
+from .terminology import (
+    MIN_TRANSLATABLE_BLOCKS,
+    ensure_ledger,
+    ledger_path,
+    load_ledger,
+)
 
 Progress = Optional[Callable[[int, int, str], None]]
 
 REBUILD_FORMAT = 3
 BUILD_MARKER = "build.json"
+NEIGHBOUR_CONTEXT_CHARS = 200
 
 
 @dataclass(frozen=True)
@@ -71,6 +79,53 @@ def _argos_cache_key(engine: str, model_dir: Optional[str]) -> Optional[str]:
     return cache_identity(info.version)
 
 
+def _engine_cache_id(
+    engine: str,
+    *,
+    model: Optional[str] = None,
+    argos_model_dir: Optional[str] = None,
+) -> Optional[str]:
+    if engine == ARGOS_ENGINE:
+        return _argos_cache_key(engine, argos_model_dir)
+    if engine == "llm":
+        return llm_module.llm_engine_id(model or "")
+    return engine
+
+
+def _neighbour_context(blocks: List[str]) -> llm_module.ContextProvider:
+    neighbours: Dict[str, Tuple[Optional[str], Optional[str]]] = {}
+    for index, text in enumerate(blocks):
+        previous = (
+            blocks[index - 1][:NEIGHBOUR_CONTEXT_CHARS] if index > 0 else None
+        )
+        following = (
+            blocks[index + 1][:NEIGHBOUR_CONTEXT_CHARS]
+            if index + 1 < len(blocks)
+            else None
+        )
+        neighbours.setdefault(text, (previous, following))
+
+    def context(text: str) -> Tuple[Optional[str], Optional[str]]:
+        return neighbours.get(text, (None, None))
+
+    return context
+
+
+def _llm_engine_with_context(
+    engine_impl: TranslationEngine, ledger: Dict[str, str], blocks: List[str]
+) -> TranslationEngine:
+    if not isinstance(engine_impl, llm_module.LLMEngine):
+        return engine_impl
+    return llm_module.LLMEngine(
+        engine_impl.base_url,
+        engine_impl.model,
+        key=engine_impl.key,
+        transport=engine_impl.transport,
+        ledger=ledger,
+        context=_neighbour_context(blocks),
+    )
+
+
 def translation_status(
     *,
     path: str,
@@ -78,8 +133,11 @@ def translation_status(
     target_language: str,
     cache_root: str,
     argos_model_dir: Optional[str] = None,
+    model: Optional[str] = None,
 ) -> CacheStatus:
-    cache_engine = _argos_cache_key(engine, argos_model_dir)
+    cache_engine = _engine_cache_id(
+        engine, model=model, argos_model_dir=argos_model_dir
+    )
     if cache_engine is None:
         return CacheStatus(False, None)
     try:
@@ -104,6 +162,7 @@ def export_translation(
     cache_root: str,
     translated_path: Optional[str] = None,
     argos_model_dir: Optional[str] = None,
+    model: Optional[str] = None,
 ) -> str:
     cached = translated_path
     if cached is None:
@@ -113,6 +172,7 @@ def export_translation(
             target_language=target_language,
             cache_root=cache_root,
             argos_model_dir=argos_model_dir,
+            model=model,
         )
         cached = status.translated_path if status.cached else None
     if not cached or not Path(cached).exists():
@@ -136,8 +196,11 @@ def generate_translation(
     min_font_size: float = 6.0,
     progress: Progress = None,
     engine_name: Optional[str] = None,
+    model: Optional[str] = None,
 ) -> TranslationResult:
-    is_argos = (engine_name or engine) == ARGOS_ENGINE
+    engine_label = engine_name or engine
+    is_argos = engine_label == ARGOS_ENGINE
+    is_llm = engine_label == "llm" or str(engine).startswith("llm@")
     if is_argos and target_language != "zh-CN":
         raise PaperError("Argos 离线引擎仅支持译成简体中文（zh-CN）")
     try:
@@ -157,10 +220,36 @@ def generate_translation(
             )
         translatable = [block for block in blocks if is_translatable(block)]
         total = len(translatable)
+        paper = cache_store.paper_id(path)
 
-        directory = cache_store.cache_dir(
-            cache_root, cache_store.paper_id(path), engine, target_language
-        )
+        if is_llm:
+            if not str(engine).startswith("llm@"):
+                effective_model = (
+                    model
+                    if model is not None
+                    else getattr(engine_impl, "model", "")
+                )
+                engine = llm_module.llm_engine_id(effective_model or "")
+            ledger_blocks = [block.text for block in translatable]
+            ledger_file = ledger_path(cache_root, paper, engine, target_language)
+            if (
+                progress
+                and len(ledger_blocks) >= MIN_TRANSLATABLE_BLOCKS
+                and load_ledger(ledger_file) is None
+            ):
+                progress(0, 0, "正在提取术语…")
+            ledger = ensure_ledger(
+                cache_root,
+                paper,
+                engine,
+                target_language,
+                ledger_blocks,
+                engine_impl,
+                prompt_version=llm_module.PROMPT_VERSION,
+            )
+            engine_impl = _llm_engine_with_context(engine_impl, ledger, ledger_blocks)
+
+        directory = cache_store.cache_dir(cache_root, paper, engine, target_language)
         directory.mkdir(parents=True, exist_ok=True)
         blocks_file = cache_store.blocks_path(directory)
         stored = cache_store.load_blocks(blocks_file)
