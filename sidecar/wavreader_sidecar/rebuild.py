@@ -73,6 +73,7 @@ class FontChoice:
 
 _font_buffers: Dict[str, bytes] = {}
 _resolved_fonts: Dict[Tuple[str, bool, bool, bool], FontChoice] = {}
+_font_descenders: Dict[str, float] = {}
 
 
 def font_for_target(target_language: str) -> str:
@@ -89,6 +90,23 @@ def _font_buffer(fontname: str) -> bytes:
 
 def _fonts_dir() -> str:
     return os.path.join(os.environ.get("WINDIR", "C:\\Windows"), "Fonts")
+
+
+def _font_descender(font: FontChoice) -> float:
+    cached = _font_descenders.get(font.name)
+    if cached is not None:
+        return cached
+    if font.file:
+        loaded = fitz.Font(fontfile=font.file)
+    elif font.buffer:
+        loaded = fitz.Font(fontbuffer=font.buffer)
+    else:
+        loaded = fitz.Font(fontname=font.name)
+    # PyMuPDF reserves descender space below the last baseline when it measures
+    # whether a text box fits.
+    descender = max(0.0, -float(loaded.descender or 0.0))
+    _font_descenders[font.name] = descender
+    return descender
 
 
 def _resolve_font(
@@ -151,6 +169,15 @@ def _insert_full_text(
     }
     text = _render_text(block, text)
     size = max(start_size, min_size)
+    tolerance = (
+        start_size * max(0.0, block.line_height - 1.0)
+        + start_size * _font_descender(font)
+        + 0.5
+    )
+    fit_rect = fitz.Rect(rect.x0, rect.y0, rect.x1, rect.y1 + tolerance)
+    if page.insert_textbox(fit_rect, text, fontsize=size, **options) >= 0:
+        return True
+    size -= 0.5
     while size >= min_size:
         spare = page.insert_textbox(rect, text, fontsize=size, **options)
         if spare >= 0:
