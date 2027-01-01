@@ -16,7 +16,7 @@ interface PaperTabsProps {
 export function PaperTabs({ tabs, activeId, onSelect, onClose, onAdd }: PaperTabsProps) {
   return (
     <div className="tab-bar">
-      <div className="tab-list" role="tablist" aria-label="Paper Tabs">
+      <div className="tab-list" role="tablist" aria-label="Paper Tab 栏">
         {tabs.map((tab) => {
           const active = tab.id === activeId;
           return (

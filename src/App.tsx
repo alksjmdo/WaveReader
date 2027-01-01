@@ -39,7 +39,7 @@ const SCALE_STEP = 0.15;
 const SCROLL_LINE = 8;
 const SYNC_GUARD_MS = 50;
 const SYNC_JUMP_GUARD_MS = 700;
-const RESTORE_LOCK_MS = 120;
+const RESTORE_TIMEOUT_MS = 2000;
 
 type View = "original" | "translated" | "compare";
 type Pane = "original" | "translated";
@@ -47,6 +47,15 @@ type Pane = "original" | "translated";
 interface TabScroll {
   original: number;
   translated: number;
+}
+
+interface RestoreSession {
+  tabId: string;
+  targets: TabScroll;
+  done: Record<Pane, boolean>;
+  startedAt: number;
+  cancelFrame: (() => void) | null;
+  timeoutId: number | null;
 }
 
 interface PaperTab extends PaperTabBase {
@@ -154,6 +163,30 @@ function scrollPaneTo(container: HTMLDivElement, top: number) {
   container.style.scrollBehavior = previous;
 }
 
+function renderedPanes(tab: PaperTab): Pane[] {
+  if (tab.view === "compare" && tab.originalDoc && tab.translatedDoc) {
+    return ["original", "translated"];
+  }
+  const single: Pane =
+    tab.view === "translated" && tab.translatedDoc ? "translated" : "original";
+  const doc = single === "translated" ? tab.translatedDoc : tab.originalDoc;
+  return doc ? [single] : [];
+}
+
+function expectedPanes(tab: PaperTab): Pane[] {
+  if (tab.view === "compare") return ["original", "translated"];
+  if (tab.view === "translated") return ["translated"];
+  return ["original"];
+}
+
+function pagesHaveLayout(refs: Map<number, HTMLDivElement>, numPages: number): boolean {
+  for (let pageNumber = 1; pageNumber <= numPages; pageNumber += 1) {
+    const canvas = refs.get(pageNumber)?.querySelector("canvas");
+    if (!canvas || !canvas.style.height) return false;
+  }
+  return true;
+}
+
 function scheduleFrame(callback: () => void): () => void {
   if (typeof requestAnimationFrame === "function") {
     const id = requestAnimationFrame(() => callback());
@@ -183,7 +216,11 @@ export default function App() {
   const originalPageRefs = useRef<Map<number, HTMLDivElement>>(new Map());
   const translatedPageRefs = useRef<Map<number, HTMLDivElement>>(new Map());
   const syncLock = useRef(false);
-  const restoreLockRef = useRef(false);
+  const restoreRef = useRef<RestoreSession | null>(null);
+  const restoredScrollRef = useRef<Record<Pane, number | null>>({
+    original: null,
+    translated: null,
+  });
   const tabSeqRef = useRef<Map<string, number>>(new Map());
   const tabTasksRef = useRef<Map<string, TabTasks>>(new Map());
   const tabIdRef = useRef(0);
@@ -196,6 +233,80 @@ export default function App() {
   const isTabOpen = useCallback(
     (id: string) => tabStateRef.current.tabs.some((tab) => tab.id === id),
     [],
+  );
+
+  const cancelRestore = useCallback(() => {
+    const session = restoreRef.current;
+    if (!session) return;
+    restoreRef.current = null;
+    session.cancelFrame?.();
+    if (session.timeoutId !== null) window.clearTimeout(session.timeoutId);
+  }, []);
+
+  const tickRestore = useCallback(
+    function tickRestoreFrame() {
+      const session = restoreRef.current;
+      if (!session) return;
+      const state = tabStateRef.current;
+      if (state.activeId !== session.tabId) {
+        cancelRestore();
+        return;
+      }
+      const tab = state.tabs.find((item) => item.id === session.tabId);
+      if (!tab) {
+        cancelRestore();
+        return;
+      }
+      for (const pane of renderedPanes(tab)) {
+        if (session.done[pane]) continue;
+        const container =
+          pane === "original" ? originalScrollRef.current : translatedScrollRef.current;
+        if (!container) continue;
+        const target = session.targets[pane];
+        const doc = pane === "original" ? tab.originalDoc : tab.translatedDoc;
+        const refs = pane === "original" ? originalPageRefs.current : translatedPageRefs.current;
+        const layoutReady =
+          target <= 0 || pagesHaveLayout(refs, doc?.numPages ?? 0);
+        if (!layoutReady) continue;
+        scrollPaneTo(container, target);
+        if (Math.abs(container.scrollTop - target) <= 1) {
+          session.done[pane] = true;
+          restoredScrollRef.current[pane] = target;
+        }
+      }
+      if (expectedPanes(tab).every((pane) => session.done[pane])) {
+        cancelRestore();
+        return;
+      }
+      if (Date.now() - session.startedAt >= RESTORE_TIMEOUT_MS) {
+        cancelRestore();
+        return;
+      }
+      session.cancelFrame?.();
+      session.cancelFrame = scheduleFrame(tickRestoreFrame);
+    },
+    [cancelRestore],
+  );
+
+  const startRestore = useCallback(
+    (tab: PaperTab) => {
+      cancelRestore();
+      restoredScrollRef.current = { original: null, translated: null };
+      const session: RestoreSession = {
+        tabId: tab.id,
+        targets: { ...tab.scroll },
+        done: { original: false, translated: false },
+        startedAt: Date.now(),
+        cancelFrame: null,
+        timeoutId: null,
+      };
+      restoreRef.current = session;
+      session.timeoutId = window.setTimeout(() => {
+        if (restoreRef.current === session) cancelRestore();
+      }, RESTORE_TIMEOUT_MS);
+      tickRestore();
+    },
+    [cancelRestore, tickRestore],
   );
 
   const updateTabById = useCallback(
@@ -225,9 +336,14 @@ export default function App() {
       if (!state.activeId) return state;
       const active = state.tabs.find((tab) => tab.id === state.activeId);
       if (!active) return state;
+      const session = restoreRef.current;
+      const pending = (pane: Pane) =>
+        session !== null && session.tabId === active.id && !session.done[pane];
       const nextScroll: TabScroll = { ...active.scroll };
-      if (originalScrollRef.current) nextScroll.original = originalScrollRef.current.scrollTop;
-      if (translatedScrollRef.current) {
+      if (originalScrollRef.current && !pending("original")) {
+        nextScroll.original = originalScrollRef.current.scrollTop;
+      }
+      if (translatedScrollRef.current && !pending("translated")) {
         nextScroll.translated = translatedScrollRef.current.scrollTop;
       }
       if (
@@ -284,13 +400,9 @@ export default function App() {
   }, [refreshSyncSetting]);
 
   const scrollAllToTop = useCallback(() => {
-    const apply = () => {
-      for (const ref of [originalScrollRef, translatedScrollRef]) {
-        if (ref.current) scrollPaneTo(ref.current, 0);
-      }
-    };
-    apply();
-    scheduleFrame(apply);
+    for (const ref of [originalScrollRef, translatedScrollRef]) {
+      if (ref.current) scrollPaneTo(ref.current, 0);
+    }
   }, []);
 
   const loadTab = useCallback(
@@ -600,30 +712,17 @@ export default function App() {
   const activeTab = tabs.find((tab) => tab.id === activeId) ?? null;
 
   useLayoutEffect(() => {
-    if (!activeId) return;
-    restoreLockRef.current = true;
-    const apply = () => {
-      const tab = tabStateRef.current.tabs.find((item) => item.id === activeId);
-      if (!tab) return;
-      if (originalScrollRef.current) {
-        scrollPaneTo(originalScrollRef.current, tab.scroll.original);
-      }
-      if (translatedScrollRef.current) {
-        scrollPaneTo(translatedScrollRef.current, tab.scroll.translated);
-      }
-    };
-    apply();
-    const cancelFrame = scheduleFrame(apply);
-    const timer = window.setTimeout(() => {
-      apply();
-      restoreLockRef.current = false;
-    }, RESTORE_LOCK_MS);
+    if (!activeId) {
+      cancelRestore();
+      return;
+    }
+    const tab = tabStateRef.current.tabs.find((item) => item.id === activeId);
+    if (!tab) return;
+    startRestore(tab);
     return () => {
-      cancelFrame();
-      window.clearTimeout(timer);
-      restoreLockRef.current = false;
+      cancelRestore();
     };
-  }, [activeId]);
+  }, [activeId, cancelRestore, startRestore]);
 
   const originalDoc = activeTab?.originalDoc ?? null;
   const translatedDoc = activeTab?.translatedDoc ?? null;
@@ -689,14 +788,20 @@ export default function App() {
   };
 
   const onPaneScroll = (pane: Pane) => {
-    if (restoreLockRef.current) return;
+    const state = tabStateRef.current;
+    const session = restoreRef.current;
+    if (session && session.tabId === state.activeId && !session.done[pane]) return;
     const container = panes[pane].scroll.current;
     if (!container) return;
     const slots = pageSlotsFor(pane);
     if (slots.length === 0) return;
+    const restoredTarget = restoredScrollRef.current[pane];
+    if (restoredTarget !== null) {
+      restoredScrollRef.current[pane] = null;
+      if (Math.abs(container.scrollTop - restoredTarget) <= 1) return;
+    }
     const position = pageAtOffset(slots, container.scrollTop, SCROLL_LINE);
     if (syncLock.current) return;
-    const state = tabStateRef.current;
     const active = state.tabs.find((tab) => tab.id === state.activeId);
     if (!active) return;
     if (active.page !== position.page) {
@@ -755,6 +860,8 @@ export default function App() {
       const active = state.tabs.find((tab) => tab.id === state.activeId);
       if (!active) return;
       if ((next === "translated" || next === "compare") && !active.translatedDoc) return;
+      cancelRestore();
+      restoredScrollRef.current = { original: null, translated: null };
       updateTabById(active.id, (tab) => ({
         ...tab,
         view: next,
@@ -763,7 +870,7 @@ export default function App() {
       }));
       scrollAllToTop();
     },
-    [scrollAllToTop, updateTabById],
+    [cancelRestore, scrollAllToTop, updateTabById],
   );
 
   const generateTranslated = useCallback(async () => {
@@ -818,7 +925,11 @@ export default function App() {
               ? "已载入本地缓存的译文"
               : `译文已生成 · 共 ${result.translated_blocks} 段`,
       }));
-      if (tabStateRef.current.activeId === tabId) scrollAllToTop();
+      if (tabStateRef.current.activeId === tabId) {
+        cancelRestore();
+        restoredScrollRef.current = { original: null, translated: null };
+        scrollAllToTop();
+      }
     } catch (e) {
       if (isTabOpen(tabId)) {
         updateTabById(tabId, (tab) => ({ ...tab, genError: errorMessage(e) }));
@@ -828,7 +939,7 @@ export default function App() {
         updateTabById(tabId, (tab) => ({ ...tab, generating: false, progress: null }));
       }
     }
-  }, [isTabOpen, scrollAllToTop, updateTabById]);
+  }, [cancelRestore, isTabOpen, scrollAllToTop, updateTabById]);
 
   const exportTranslated = useCallback(async () => {
     const state = tabStateRef.current;
@@ -1124,6 +1235,7 @@ export default function App() {
             <div className="compare-pane">
               <span className="pane-tag">原文</span>
               <PdfPane
+                key={`original-${activeTab?.id ?? ""}`}
                 doc={activeTab.originalDoc}
                 scale={scale}
                 scrollRef={originalScrollRef}
@@ -1136,6 +1248,7 @@ export default function App() {
             <div className="compare-pane">
               <span className="pane-tag">译文</span>
               <PdfPane
+                key={`translated-${activeTab?.id ?? ""}`}
                 doc={activeTab.translatedDoc}
                 scale={scale}
                 scrollRef={translatedScrollRef}
@@ -1147,6 +1260,7 @@ export default function App() {
           </div>
         ) : activeDoc ? (
           <PdfPane
+            key={`single-${activeTab?.id ?? ""}`}
             doc={activeDoc}
             scale={scale}
             scrollRef={singlePane === "translated" ? translatedScrollRef : originalScrollRef}
