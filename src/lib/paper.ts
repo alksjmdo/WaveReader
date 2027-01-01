@@ -16,6 +16,10 @@ export function openPaper(path: string): Promise<PaperInfo> {
   return invoke<PaperInfo>("open_paper", { path });
 }
 
+export function pickPdfs(): Promise<string[]> {
+  return invoke<string[]>("pick_pdfs");
+}
+
 export function totalTextBlocks(info: PaperInfo): number {
   return info.pages.reduce((sum, page) => sum + page.text_block_count, 0);
 }
