@@ -4,7 +4,7 @@
 
 **Blocked by:** 01, 02
 
-**Status:** ready-for-agent
+**Status:** resolved
 
 ## Context
 
@@ -24,11 +24,16 @@
 
 ## Acceptance
 
-- [ ] A fake-LLM generation writes blocks under `<cache_root>/<paper_id>/llm@<slug>@v1/<target>/blocks.json` and the ledger under `.../glossary/llm@<slug>@v1/<target>.json`.
-- [ ] Reopening the Paper shows the cache hit via `translated_cache_status`; export works without regenerating.
-- [ ] Each block request carries the ledger terms and the previous/next source blocks.
-- [ ] Generation with a blank key sends no `Authorization` header.
-- [ ] DeepL and Argos generation, cache, and export paths are unchanged (existing tests keep passing).
+- [x] A fake-LLM generation writes blocks under `<cache_root>/<paper_id>/llm@<slug>@v1/<target>/blocks.json` and the ledger under `.../glossary/llm@<slug>@v1/<target>.json`.
+- [x] Reopening the Paper shows the cache hit via `translated_cache_status`; export works without regenerating.
+- [x] Each block request carries the ledger terms and the previous/next source blocks.
+- [x] Generation with a blank key sends no `Authorization` header.
+- [x] DeepL and Argos generation, cache, and export paths are unchanged (existing tests keep passing).
+
+## Comments
+
+- Worker 完成（commit `927cac6`），`scripts/check.ps1` 全通过（vitest 19、cargo test 24、pytest 201 passed/1 skipped）。
+- 两轴 review：Standards OK with notes（P2：`llm` 字面量在 translate/lib.rs 散落；`_llm_engine_with_context` 用 isinstance 判定；`_argos_cache_key` 分支不可达；rpc 校验两套风格；测试硬编码缓存目录与实现细节）；Spec OK with notes（P2：进度「正在提取术语…」判断与 `ensure_ledger` 内部门槛重复；邻块 context 按文本建索引，重复文本会复用首处邻居；鸭子类型假 LLM 引擎会静默丢掉 ledger/context）。均不阻塞合并，已留作后续清理。
 
 ## Comments
 

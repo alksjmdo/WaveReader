@@ -25,3 +25,7 @@
 - [ ] `scripts/check.ps1` passes.
 - [ ] Manual smoke completes: generate, compare, export, reopen-cache-hit, model-change-rebuild.
 - [ ] A paper with repeated terms shows the same translation for ledger terms across blocks.
+
+## Comments
+
+- Router 注：自动化部分（README + `scripts/check.ps1`）由 Worker 完成；带真实 OpenAI 兼容端点/Ollama 的手动冒烟（生成→对比→导出→重开命中→换模型重建）需要真实端点，若环境无端点，请在报告里写清待人工完成，不要假装已完成或用假端点代替。
