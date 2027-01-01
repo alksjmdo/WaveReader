@@ -54,6 +54,7 @@ interface BackendOptions {
 const invokeMock = vi.mocked(invoke);
 const pdfLoadMock = vi.mocked(loadPdfFromBase64);
 
+let restoreScrollClamp: (() => void) | null = null;
 let backend: BackendOptions = {};
 let createdTasks: CreatedPdfTask[] = [];
 let dragHandler: DragHandler | null = null;
@@ -107,6 +108,46 @@ function deferred<T>() {
     reject = rej;
   });
   return { promise, resolve, reject };
+}
+
+function installScrollClamp(maxForPane: (paneIndex: number) => number | null) {
+  const descriptor = Object.getOwnPropertyDescriptor(Element.prototype, "scrollTop");
+  if (!descriptor?.get || !descriptor.set) {
+    throw new Error("scrollTop descriptor unavailable");
+  }
+  const values = new WeakMap<Element, number>();
+  Object.defineProperty(Element.prototype, "scrollTop", {
+    configurable: true,
+    enumerable: descriptor.enumerable,
+    get(this: Element) {
+      return values.has(this) ? values.get(this)! : descriptor.get!.call(this);
+    },
+    set(this: Element, value: number) {
+      const requested = Number(value) || 0;
+      let next = requested;
+      if (this instanceof HTMLElement && this.classList.contains("pdf-scroll")) {
+        const panes = Array.from(document.querySelectorAll(".pdf-scroll"));
+        const max = maxForPane(panes.indexOf(this));
+        if (max !== null) next = Math.min(Math.max(0, requested), Math.max(0, max));
+      }
+      values.set(this, next);
+    },
+  });
+  return () => {
+    Object.defineProperty(Element.prototype, "scrollTop", descriptor);
+  };
+}
+
+async function nextAnimationFrame() {
+  await act(async () => {
+    await new Promise<void>((resolve) => {
+      if (typeof requestAnimationFrame === "function") {
+        requestAnimationFrame(() => resolve());
+      } else {
+        window.setTimeout(resolve, 16);
+      }
+    });
+  });
 }
 
 function setupBackend(options: BackendOptions = {}) {
@@ -208,6 +249,8 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  restoreScrollClamp?.();
+  restoreScrollClamp = null;
   cleanup();
 });
 
@@ -409,7 +452,6 @@ describe("App multi-tab shell", () => {
 
     fireEvent.click(screen.getByRole("button", { name: "对比" }));
     await waitFor(() => expect(document.querySelectorAll(".pdf-scroll")).toHaveLength(2));
-    await new Promise((resolve) => setTimeout(resolve, 30));
 
     const panes = () =>
       Array.from(document.querySelectorAll(".pdf-scroll")) as HTMLDivElement[];
@@ -440,6 +482,107 @@ describe("App multi-tab shell", () => {
     expect(screen.getByText("115%")).toBeTruthy();
     expect(screen.getByRole("button", { name: "对比" }).classList.contains("active")).toBe(true);
     expect(screen.getByText("已找到本地译文，可切换到“译文”查看")).toBeTruthy();
+  });
+
+  it("restores translated pane scroll after its document layout is ready, even past the old 120ms window", async () => {
+    const translatedReady = deferred<void>();
+    setupBackend({
+      pick: () => ["C:\\papers\\Alpha.pdf", "C:\\papers\\Beta.pdf"],
+      cacheStatus: (path) =>
+        path.includes("Alpha.pdf")
+          ? { cached: true, translated_path: "C:\\cache\\Alpha.pdf", needs_rebuild: false }
+          : { cached: false, translated_path: null, needs_rebuild: false },
+    });
+    const defaultPdfLoad = pdfLoadMock.getMockImplementation();
+    if (!defaultPdfLoad) throw new Error("missing pdf load mock");
+    pdfLoadMock.mockImplementation((base64: string) => {
+      if (!base64.includes("cache\\Alpha.pdf")) return defaultPdfLoad(base64);
+      const destroy = vi.fn(() => Promise.resolve());
+      const page = {
+        getViewport: ({ scale }: { scale: number }) => ({
+          width: 100 * scale,
+          height: 150 * scale,
+        }),
+        render: () => ({ promise: Promise.resolve(), cancel: () => {} }),
+      };
+      const doc = {
+        numPages: 3,
+        label: base64,
+        getPage: vi.fn(async () => {
+          await translatedReady.promise;
+          return page;
+        }),
+      } as unknown as PDFDocumentProxy;
+      const task: CreatedPdfTask = {
+        base64,
+        destroy,
+        promise: Promise.resolve(doc),
+      };
+      createdTasks.push(task);
+      return task as unknown as ReturnType<typeof loadPdfFromBase64>;
+    });
+
+    await renderApp();
+    fireEvent.click(toolbarButton("打开 PDF"));
+    await waitFor(() => expect(tabFileNames()).toEqual(["Alpha.pdf", "Beta.pdf"]));
+    await waitFor(() => expect(createdTasks).toHaveLength(3));
+    await waitFor(() => expect(screen.queryByText("正在打开…")).toBeNull());
+
+    fireEvent.click(tabForFile("Alpha.pdf"));
+    await screen.findByText("已找到本地译文，可切换到“译文”查看");
+    fireEvent.click(screen.getByRole("button", { name: "对比" }));
+    await waitFor(() => expect(document.querySelectorAll(".pdf-scroll")).toHaveLength(2));
+
+    const scrollPanes = () =>
+      Array.from(document.querySelectorAll(".pdf-scroll")) as HTMLDivElement[];
+    scrollPanes()[0].scrollTop = 130;
+    scrollPanes()[1].scrollTop = 260;
+
+    fireEvent.click(tabForFile("Beta.pdf"));
+    await waitFor(() => expect(document.querySelectorAll(".pdf-scroll")).toHaveLength(1));
+
+    let layoutReady = { original: false, translated: false };
+    restoreScrollClamp = installScrollClamp((paneIndex) => {
+      if (paneIndex === 0) return layoutReady.original ? null : 0;
+      if (paneIndex === 1) return layoutReady.translated ? null : 0;
+      return null;
+    });
+
+    fireEvent.click(tabForFile("Alpha.pdf"));
+    await waitFor(() => expect(document.querySelectorAll(".pdf-scroll")).toHaveLength(2));
+    expect(scrollPanes()[0].scrollTop).toBe(0);
+    expect(scrollPanes()[1].scrollTop).toBe(0);
+
+    // Initial 0 scroll events must not overwrite the saved page while restoring.
+    fireEvent.scroll(scrollPanes()[0]);
+    fireEvent.scroll(scrollPanes()[1]);
+    expect((screen.getByLabelText("页码") as HTMLInputElement).value).toBe("1");
+
+    layoutReady = { original: true, translated: false };
+    await waitFor(() => expect(scrollPanes()[0].scrollTop).toBe(130));
+    expect(scrollPanes()[1].scrollTop).toBe(0);
+
+    // A slow layout must still restore after the old fixed 120ms window.
+    await new Promise((resolve) => setTimeout(resolve, 150));
+    expect(scrollPanes()[0].scrollTop).toBe(130);
+    expect(scrollPanes()[1].scrollTop).toBe(0);
+
+    layoutReady = { original: true, translated: true };
+    translatedReady.resolve();
+    await waitFor(() => expect(scrollPanes()[1].scrollTop).toBe(260));
+    expect(scrollPanes()[0].scrollTop).toBe(130);
+    expect((screen.getByLabelText("页码") as HTMLInputElement).value).toBe("1");
+
+    scrollPanes()[0].scrollTop = 45;
+    scrollPanes()[1].scrollTop = 75;
+    fireEvent.scroll(scrollPanes()[1]);
+    await waitFor(() =>
+      expect((screen.getByLabelText("页码") as HTMLInputElement).value).toBe("3"),
+    );
+    await nextAnimationFrame();
+    await nextAnimationFrame();
+    expect(scrollPanes()[0].scrollTop).toBe(45);
+    expect(scrollPanes()[1].scrollTop).toBe(75);
   });
 
   it("closes tabs using right-then-left neighbours, destroys PDF tasks, and returns to empty state", async () => {
