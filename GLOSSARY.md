@@ -39,3 +39,11 @@ _Avoid_: Output language
 **Compare View**:
 The side-by-side view pairing Original and Translated Paper page-aligned, with optional synchronized scrolling.
 _Avoid_: Diff view
+
+**Paper Tab**:
+One open Paper in the single application window, with its own view state (view mode, current page, zoom, scroll position, loaded Original / Translated Paper, notices). Switching Paper Tabs swaps which Paper is shown in the reader; inactive Paper Tabs stay loaded in memory.
+_Avoid_: Document, window, session
+
+**Tab Bar**:
+The strip above the toolbar listing the open Paper Tabs with their generating state, a close control per Paper Tab, and a “+” button that opens a Paper. Shown whenever at least one Paper Tab is open.
+_Avoid_: tab strip
