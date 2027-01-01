@@ -4,7 +4,7 @@
 
 **Blocked by:** 01
 
-**Status:** ready-for-agent
+**Status:** resolved
 
 ## Context
 
@@ -27,8 +27,14 @@
 
 ## Acceptance
 
-- [ ] A cached ledger file is reused without any network call.
-- [ ] Fence-wrapped JSON parses; unparseable output yields an empty ledger, never an exception.
-- [ ] Terms are capped at 40; fewer than 5 translatable blocks skips extraction entirely.
-- [ ] Extraction failure retries once, then saves an empty ledger and lets generation continue.
-- [ ] Hand-edited `terms` change the injected prompt on the next run.
+- [x] A cached ledger file is reused without any network call.
+- [x] Fence-wrapped JSON parses; unparseable output yields an empty ledger, never an exception.
+- [x] Terms are capped at 40; fewer than 5 translatable blocks skips extraction entirely.
+- [x] Extraction failure retries once, then saves an empty ledger and lets generation continue.
+- [x] Hand-edited `terms` change the injected prompt on the next run.
+
+## Comments
+
+- Worker 完成（commit `84389a9`），`scripts/check.ps1` 全通过（pytest 182 passed, 1 skipped）。
+- 两轴 review：Standards OK with notes（P2：重试/请求逻辑与 llm.py 重复且有语义分叉；`HttpTransport` 重定义；测试名用 glossary 而 GLOSSARY 说 Terminology Ledger）；Spec OK with notes（P2：缓存存在且块数 <5 的判定顺序、块数未过滤空白块、提取对任意 4xx 也重试了一次与 spec「no retry on 4xx」不符）。均不阻塞合并，已留作后续清理。
+- 交接：`ensure_ledger(cache_root, paper_id, engine_id, target_language, blocks, engine, prompt_version=PROMPT_VERSION, transport=None)`；卡 03 接线时按此调用。

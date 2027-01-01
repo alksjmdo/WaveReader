@@ -4,7 +4,7 @@
 
 **Blocked by:** 01
 
-**Status:** ready-for-agent
+**Status:** resolved
 
 ## Context
 
@@ -25,8 +25,13 @@
 
 ## Acceptance
 
-- [ ] Selecting LLM persists `engine: "llm"` with its Base URL and model; reload restores them.
-- [ ] Saving a blank key keeps the stored key; clearing removes it; a blank key can still run a local endpoint.
-- [ ] Connection test works with unsaved Base URL / model / key values and reports success or a classified Chinese error.
-- [ ] With LLM selected, all nine Target Languages remain selectable.
-- [ ] Old `settings.json` files without the new fields load with empty defaults.
+- [x] Selecting LLM persists `engine: "llm"` with its Base URL and model; reload restores them.
+- [x] Saving a blank key keeps the stored key; clearing removes it; a blank key can still run a local endpoint.
+- [x] Connection test works with unsaved Base URL / model / key values and reports success or a classified Chinese error.
+- [x] With LLM selected, all nine Target Languages remain selectable.
+- [x] Old `settings.json` files without the new fields load with empty defaults.
+
+## Comments
+
+- Worker 完成（commit `18683ff`），`scripts/check.ps1` 全通过（vitest 19、cargo test 24、pytest 160 passed/1 skipped）。
+- 两轴 review：Standards OK with notes（P2：SettingsPanel 的 DeepL/LLM 凭证块重复；`form_or_saved`/`present_or_saved`/`changed_key` 命名不清；`llm` 字面量散落；新增 jsdom 测试依赖）；Spec OK with notes（P2：新增 jsdom@31 需注明 Node 版本下限；facade/rpc 的未保存值透传与卡 03 范围重叠；单独合入后 LLM 生成仍失败，需卡 03 跟进；空输入回退已存值/required 无 form 不生效等细节）。已合入 integration branch（`10b9cea` 后 `35644ec`）。

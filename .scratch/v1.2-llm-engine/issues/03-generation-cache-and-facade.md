@@ -29,3 +29,8 @@
 - [ ] Each block request carries the ledger terms and the previous/next source blocks.
 - [ ] Generation with a blank key sends no `Authorization` header.
 - [ ] DeepL and Argos generation, cache, and export paths are unchanged (existing tests keep passing).
+
+## Comments
+
+- Router 注：卡 04 已合入 integration branch，已包含 `facade.py`/`rpc.py` 的 `test_connection` 未保存 `base_url`/`model` 透传与对应测试；不要重写，先读现状、只补齐未完成的部分。
+- 卡 02 已合入：`ensure_ledger(cache_root, paper_id, engine_id, target_language, blocks, engine, prompt_version=PROMPT_VERSION, transport=None)`；`llm.py` 已有 `base_url`/`model`/`key`/`transport` 只读属性、`llm_engine_id(model)`、`PROMPT_VERSION`。
