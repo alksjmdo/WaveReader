@@ -210,6 +210,7 @@ export default function App() {
   const [dragActive, setDragActive] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [syncScroll, setSyncScroll] = useState(false);
+  const [exportInFlight, setExportInFlight] = useState(false);
 
   const originalScrollRef = useRef<HTMLDivElement>(null);
   const translatedScrollRef = useRef<HTMLDivElement>(null);
@@ -224,6 +225,7 @@ export default function App() {
   const tabSeqRef = useRef<Map<string, number>>(new Map());
   const tabTasksRef = useRef<Map<string, TabTasks>>(new Map());
   const tabIdRef = useRef(0);
+  const exportInFlightRef = useRef(false);
 
   const commitTabState = useCallback((next: PaperTabState<PaperTab>) => {
     tabStateRef.current = next;
@@ -664,11 +666,8 @@ export default function App() {
     let unlisten: (() => void) | undefined;
     let disposed = false;
     listen<TranslationProgress>("translation-progress", (event) => {
-      const state = tabStateRef.current;
-      const generatingTabs = state.tabs.filter((tab) => tab.generating);
-      if (generatingTabs.length === 0) return;
-      const target =
-        generatingTabs.find((tab) => tab.id === state.activeId) ?? generatingTabs[0];
+      const target = tabStateRef.current.tabs.find((tab) => tab.generating);
+      if (!target) return;
       updateTabById(target.id, (tab) => ({ ...tab, progress: event.payload }));
     })
       .then((fn) => {
@@ -876,7 +875,7 @@ export default function App() {
   const generateTranslated = useCallback(async () => {
     const state = tabStateRef.current;
     const active = state.tabs.find((tab) => tab.id === state.activeId);
-    if (!active || active.generating) return;
+    if (!active || state.tabs.some((tab) => tab.generating)) return;
     const tabId = active.id;
     const path = active.path;
     const sourceLanguage = active.paperInfo?.source_language;
@@ -944,10 +943,19 @@ export default function App() {
   const exportTranslated = useCallback(async () => {
     const state = tabStateRef.current;
     const active = state.tabs.find((tab) => tab.id === state.activeId);
-    if (!active || !active.translatedPath || active.exporting) return;
+    if (
+      !active ||
+      !active.translatedPath ||
+      exportInFlightRef.current ||
+      state.tabs.some((tab) => tab.exporting)
+    ) {
+      return;
+    }
     const tabId = active.id;
     const path = active.path;
     const translatedPath = active.translatedPath;
+    exportInFlightRef.current = true;
+    setExportInFlight(true);
     updateTabById(tabId, (tab) => ({
       ...tab,
       exporting: true,
@@ -967,6 +975,8 @@ export default function App() {
         updateTabById(tabId, (tab) => ({ ...tab, genError: errorMessage(e) }));
       }
     } finally {
+      exportInFlightRef.current = false;
+      setExportInFlight(false);
       if (isTabOpen(tabId)) {
         updateTabById(tabId, (tab) => ({ ...tab, exporting: false }));
       }
@@ -996,8 +1006,16 @@ export default function App() {
     );
   })();
 
+  const generatingTab = tabs.find((tab) => tab.generating) ?? null;
+  const otherTabGenerating = generatingTab !== null && generatingTab.id !== activeTab?.id;
+  const exportingTab = tabs.find((tab) => tab.exporting) ?? null;
+  const exportDisabled = exportInFlight || exportingTab !== null;
+  const exportInOtherTab = exportInFlight && !activeTab?.exporting;
   const generateDisabled =
-    !activeTab || activeTab.generating || !activeTab.paperInfo?.text_extractable;
+    !activeTab ||
+    activeTab.generating ||
+    otherTabGenerating ||
+    !activeTab.paperInfo?.text_extractable;
 
   return (
     <div className="app">
@@ -1028,9 +1046,13 @@ export default function App() {
             onClick={() => void generateTranslated()}
             disabled={generateDisabled}
             title={
-              activeTab.paperInfo && !activeTab.paperInfo.text_extractable
-                ? "该论文没有可提取的文本"
-                : undefined
+              activeTab.generating
+                ? "生成中…"
+                : otherTabGenerating
+                  ? "另一标签正在生成译文"
+                  : activeTab.paperInfo && !activeTab.paperInfo.text_extractable
+                    ? "该论文没有可提取的文本"
+                    : undefined
             }
           >
             {activeTab.generating ? "生成中…" : "生成译文"}
@@ -1040,8 +1062,14 @@ export default function App() {
           <button
             className="btn"
             onClick={() => void exportTranslated()}
-            disabled={activeTab.exporting}
-            title="将译文另存为 PDF"
+            disabled={exportDisabled}
+            title={
+              activeTab.exporting
+                ? "导出中…"
+                : exportInOtherTab
+                  ? "另一标签正在导出译文"
+                  : "将译文另存为 PDF"
+            }
           >
             {activeTab.exporting ? "导出中…" : "导出译文"}
           </button>

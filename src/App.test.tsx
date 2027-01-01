@@ -8,7 +8,11 @@ import type { PDFDocumentProxy } from "pdfjs-dist";
 import App from "./App";
 import { loadPdfFromBase64 } from "./lib/pdf";
 import type { PaperInfo } from "./lib/paper";
-import type { CacheStatus, TranslationResult } from "./lib/translation";
+import type {
+  CacheStatus,
+  TranslationProgress,
+  TranslationResult,
+} from "./lib/translation";
 
 vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn() }));
 vi.mock("@tauri-apps/api/event", () => ({ listen: vi.fn() }));
@@ -795,5 +799,455 @@ describe("App multi-tab shell", () => {
 
     fireEvent.click(screen.getByRole("button", { name: "Beta.pdf" }));
     await waitFor(() => expect(tabFileNames()).toEqual(["Beta.pdf"]));
+  });
+});
+
+describe("App multi-tab translation and export isolation", () => {
+  it("locks generation globally, routes progress/completion to the generating tab, and blocks closing it until done", async () => {
+    const generation = deferred<TranslationResult>();
+    setupBackend({
+      pick: () => ["C:\\papers\\Alpha.pdf", "C:\\papers\\Beta.pdf"],
+      generate: (path) => {
+        if (!path.includes("Alpha.pdf")) {
+          throw new Error(`unexpected generation for ${path}`);
+        }
+        return generation.promise;
+      },
+    });
+    await renderApp();
+    fireEvent.click(toolbarButton("打开 PDF"));
+    await waitFor(() => expect(tabFileNames()).toEqual(["Alpha.pdf", "Beta.pdf"]));
+    await waitFor(() => expect(screen.queryByText("正在打开…")).toBeNull());
+
+    fireEvent.click(tabForFile("Alpha.pdf"));
+    await waitFor(() =>
+      expect((toolbarButton("生成译文") as HTMLButtonElement).disabled).toBe(false),
+    );
+    fireEvent.click(toolbarButton("生成译文"));
+    await waitFor(() =>
+      expect((toolbarButton("生成中…") as HTMLButtonElement).disabled).toBe(true),
+    );
+
+    expect(within(tabForFile("Alpha.pdf")).getByTitle("生成中")).toBeTruthy();
+    expect(screen.getByText(/正在准备…/)).toBeTruthy();
+
+    const alphaClose = screen.getByRole("button", {
+      name: "关闭 Alpha.pdf",
+    }) as HTMLButtonElement;
+    expect(alphaClose.disabled).toBe(true);
+    expect(alphaClose.getAttribute("title")).toBe("生成中…");
+    const toolbarClose = toolbarButton("关闭") as HTMLButtonElement;
+    expect(toolbarClose.disabled).toBe(true);
+    expect(toolbarClose.getAttribute("title")).toBe("生成中…");
+    const blockedKey = new KeyboardEvent("keydown", {
+      key: "w",
+      ctrlKey: true,
+      bubbles: true,
+      cancelable: true,
+    });
+    act(() => {
+      window.dispatchEvent(blockedKey);
+    });
+    expect(blockedKey.defaultPrevented).toBe(true);
+    expect(tabFileNames()).toEqual(["Alpha.pdf", "Beta.pdf"]);
+
+    fireEvent.click(tabForFile("Beta.pdf"));
+    await waitFor(() =>
+      expect(tabForFile("Beta.pdf").getAttribute("aria-selected")).toBe("true"),
+    );
+    expect(within(tabForFile("Alpha.pdf")).getByTitle("生成中")).toBeTruthy();
+    expect(
+      (screen.getByRole("button", { name: "关闭 Beta.pdf" }) as HTMLButtonElement).disabled,
+    ).toBe(false);
+    expect((toolbarButton("关闭") as HTMLButtonElement).disabled).toBe(false);
+    const betaGenerate = toolbarButton("生成译文") as HTMLButtonElement;
+    expect(betaGenerate.disabled).toBe(true);
+    expect(betaGenerate.getAttribute("title")).toBe("另一标签正在生成译文");
+    fireEvent.click(betaGenerate);
+    expect(
+      invokeMock.mock.calls.filter(([command]) => command === "generate_translation"),
+    ).toHaveLength(1);
+    expect(screen.queryByText(/正在准备…/)).toBeNull();
+
+    fireEvent.click(toolbarButton("下一页"));
+    expect((screen.getByLabelText("页码") as HTMLInputElement).value).toBe("2");
+    fireEvent.click(screen.getByRole("button", { name: "放大" }));
+    expect(screen.getByText("115%")).toBeTruthy();
+
+    expect(progressListeners.length).toBeGreaterThan(0);
+    const progress: TranslationProgress = {
+      done: 1,
+      total: 2,
+      message: "翻译第 1 页",
+    };
+    act(() => {
+      for (const listener of [...progressListeners]) {
+        listener({ payload: progress });
+      }
+    });
+    expect(screen.queryByText(/翻译第 1 页/)).toBeNull();
+
+    fireEvent.click(tabForFile("Alpha.pdf"));
+    await screen.findByText("翻译第 1 页（1/2）");
+    expect(screen.queryByText("译文已生成 · 共 2 段")).toBeNull();
+
+    fireEvent.click(tabForFile("Beta.pdf"));
+    await waitFor(() =>
+      expect(tabForFile("Beta.pdf").getAttribute("aria-selected")).toBe("true"),
+    );
+
+    await act(async () => {
+      generation.resolve({
+        translated_path: "C:\\cache\\Alpha-translated.pdf",
+        page_count: 3,
+        total_blocks: 2,
+        translated_blocks: 2,
+        cached_blocks: 0,
+        clipped_blocks: 0,
+        failures: [],
+        complete: true,
+      });
+      await Promise.resolve();
+    });
+    await waitFor(() =>
+      expect(
+        createdTasks.some((task) => task.base64.includes("Alpha-translated.pdf")),
+      ).toBe(true),
+    );
+    await waitFor(() =>
+      expect((toolbarButton("生成译文") as HTMLButtonElement).disabled).toBe(false),
+    );
+    expect(screen.queryByText(/译文已生成/)).toBeNull();
+    expect(within(tabForFile("Alpha.pdf")).queryByTitle("生成中")).toBeNull();
+
+    fireEvent.click(tabForFile("Alpha.pdf"));
+    await screen.findByText("译文已生成 · 共 2 段");
+    expect(screen.getByRole("button", { name: "译文" }).classList.contains("active")).toBe(
+      true,
+    );
+    const alphaCloseAfter = screen.getByRole("button", {
+      name: "关闭 Alpha.pdf",
+    }) as HTMLButtonElement;
+    expect(alphaCloseAfter.disabled).toBe(false);
+    fireEvent.click(alphaCloseAfter);
+    await waitFor(() => expect(tabFileNames()).toEqual(["Beta.pdf"]));
+    expect(tabForFile("Beta.pdf").getAttribute("aria-selected")).toBe("true");
+  });
+
+  it("releases the generation lock on failure, keeps errors on the generating tab, and still allows closing other tabs", async () => {
+    const generation = deferred<TranslationResult>();
+    setupBackend({
+      pick: () => [
+        "C:\\papers\\Alpha.pdf",
+        "C:\\papers\\Beta.pdf",
+        "C:\\papers\\Gamma.pdf",
+      ],
+      generate: (path) => {
+        if (!path.includes("Alpha.pdf")) {
+          throw new Error(`unexpected generation for ${path}`);
+        }
+        return generation.promise;
+      },
+    });
+    await renderApp();
+    fireEvent.click(toolbarButton("打开 PDF"));
+    await waitFor(() =>
+      expect(tabFileNames()).toEqual(["Alpha.pdf", "Beta.pdf", "Gamma.pdf"]),
+    );
+    await waitFor(() => expect(screen.queryByText("正在打开…")).toBeNull());
+
+    fireEvent.click(tabForFile("Alpha.pdf"));
+    await waitFor(() =>
+      expect((toolbarButton("生成译文") as HTMLButtonElement).disabled).toBe(false),
+    );
+    fireEvent.click(toolbarButton("生成译文"));
+    await waitFor(() =>
+      expect((toolbarButton("生成中…") as HTMLButtonElement).disabled).toBe(true),
+    );
+
+    fireEvent.click(tabForFile("Beta.pdf"));
+    await waitFor(() =>
+      expect(tabForFile("Beta.pdf").getAttribute("aria-selected")).toBe("true"),
+    );
+    fireEvent.click(screen.getByRole("button", { name: "关闭 Gamma.pdf" }));
+    await waitFor(() => expect(tabFileNames()).toEqual(["Alpha.pdf", "Beta.pdf"]));
+    expect(tabForFile("Beta.pdf").getAttribute("aria-selected")).toBe("true");
+    expect(within(tabForFile("Alpha.pdf")).getByTitle("生成中")).toBeTruthy();
+    expect((toolbarButton("关闭") as HTMLButtonElement).disabled).toBe(false);
+
+    await act(async () => {
+      generation.reject(new Error("引擎不可用"));
+      await Promise.resolve();
+    });
+    await waitFor(() =>
+      expect((toolbarButton("生成译文") as HTMLButtonElement).disabled).toBe(false),
+    );
+    expect(screen.queryByText("引擎不可用")).toBeNull();
+    expect(within(tabForFile("Alpha.pdf")).queryByTitle("生成中")).toBeNull();
+
+    fireEvent.click(tabForFile("Alpha.pdf"));
+    await screen.findByText("引擎不可用");
+    const alphaClose = screen.getByRole("button", {
+      name: "关闭 Alpha.pdf",
+    }) as HTMLButtonElement;
+    expect(alphaClose.disabled).toBe(false);
+    fireEvent.click(alphaClose);
+    await waitFor(() => expect(tabFileNames()).toEqual(["Beta.pdf"]));
+  });
+
+  it("isolates per-tab cache checks and cache-hit loads, ignores closed tabs, and keeps the Original view", async () => {
+    const cacheA = deferred<CacheStatus>();
+    const cacheB = deferred<CacheStatus>();
+    const cacheC = deferred<CacheStatus>();
+    const cacheReadA = deferred<string>();
+    setupBackend({
+      pick: () => [
+        "C:\\papers\\Alpha.pdf",
+        "C:\\papers\\Beta.pdf",
+        "C:\\papers\\Gamma.pdf",
+      ],
+      cacheStatus: (path) => {
+        if (path.includes("Alpha.pdf")) return cacheA.promise;
+        if (path.includes("Beta.pdf")) return cacheB.promise;
+        if (path.includes("Gamma.pdf")) return cacheC.promise;
+        throw new Error(`unexpected cache path ${path}`);
+      },
+      readPdf: (path) => {
+        if (path === "C:\\cache\\Alpha.pdf") return cacheReadA.promise;
+        if (path.includes("cache")) throw new Error(`unexpected cache read ${path}`);
+        return `pdf:${path}`;
+      },
+    });
+    await renderApp();
+    fireEvent.click(toolbarButton("打开 PDF"));
+    await waitFor(() =>
+      expect(tabFileNames()).toEqual(["Alpha.pdf", "Beta.pdf", "Gamma.pdf"]),
+    );
+    await waitFor(() => expect(createdTasks).toHaveLength(3));
+    await waitFor(() =>
+      expect(
+        invokeMock.mock.calls.filter(([command]) => command === "translated_cache_status"),
+      ).toHaveLength(3),
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: "关闭 Gamma.pdf" }));
+    await waitFor(() => expect(tabFileNames()).toEqual(["Alpha.pdf", "Beta.pdf"]));
+    await act(async () => {
+      cacheC.resolve({
+        cached: true,
+        translated_path: "C:\\cache\\Gamma.pdf",
+        needs_rebuild: false,
+      });
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(createdTasks).toHaveLength(3);
+    expect(
+      invokeMock.mock.calls.some(
+        ([command, args]) =>
+          command === "read_pdf" &&
+          (args as { path: string }).path.includes("cache"),
+      ),
+    ).toBe(false);
+
+    fireEvent.click(tabForFile("Alpha.pdf"));
+    await waitFor(() =>
+      expect(tabForFile("Alpha.pdf").getAttribute("aria-selected")).toBe("true"),
+    );
+    await act(async () => {
+      cacheA.resolve({
+        cached: true,
+        translated_path: "C:\\cache\\Alpha.pdf",
+        needs_rebuild: false,
+      });
+    });
+    await waitFor(() =>
+      expect(
+        invokeMock.mock.calls.some(
+          ([command, args]) =>
+            command === "read_pdf" &&
+            (args as { path: string }).path === "C:\\cache\\Alpha.pdf",
+        ),
+      ).toBe(true),
+    );
+
+    fireEvent.click(tabForFile("Beta.pdf"));
+    await waitFor(() =>
+      expect(tabForFile("Beta.pdf").getAttribute("aria-selected")).toBe("true"),
+    );
+    await act(async () => {
+      cacheB.resolve({ cached: false, translated_path: null, needs_rebuild: true });
+      await Promise.resolve();
+    });
+    await screen.findByText("检测到旧版译文，请点击“生成译文”重新排版");
+    expect(screen.queryByText("已找到本地译文，可切换到“译文”查看")).toBeNull();
+
+    await act(async () => {
+      cacheReadA.resolve("pdf:C:\\cache\\Alpha.pdf");
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    await waitFor(() =>
+      expect(createdTasks.some((task) => task.base64.includes("cache\\Alpha.pdf"))).toBe(
+        true,
+      ),
+    );
+    expect(screen.getByText("检测到旧版译文，请点击“生成译文”重新排版")).toBeTruthy();
+    expect(screen.queryByText("已找到本地译文，可切换到“译文”查看")).toBeNull();
+
+    fireEvent.click(tabForFile("Alpha.pdf"));
+    await screen.findByText("已找到本地译文，可切换到“译文”查看");
+    expect(screen.getByRole("button", { name: "原文" }).classList.contains("active")).toBe(
+      true,
+    );
+    const translatedButton = screen.getByRole("button", {
+      name: "译文",
+    }) as HTMLButtonElement;
+    expect(translatedButton.classList.contains("active")).toBe(false);
+
+    fireEvent.click(tabForFile("Beta.pdf"));
+    await screen.findByText("检测到旧版译文，请点击“生成译文”重新排版");
+    expect(screen.queryByText("已找到本地译文，可切换到“译文”查看")).toBeNull();
+    expect(screen.queryByRole("button", { name: "译文" })).toBeNull();
+  });
+
+  it("keeps export single-flight and attributed to the tab that started it", async () => {
+    const exportDeferred = deferred<string | null>();
+    const cachePathFor = (path: string) =>
+      path.includes("Alpha") ? "C:\\cache\\Alpha.pdf" : "C:\\cache\\Beta.pdf";
+    setupBackend({
+      pick: () => [
+        "C:\\papers\\Alpha.pdf",
+        "C:\\papers\\Beta.pdf",
+        "C:\\papers\\Gamma.pdf",
+      ],
+      cacheStatus: (path) =>
+        path.includes("Gamma.pdf")
+          ? { cached: false, translated_path: null, needs_rebuild: false }
+          : {
+              cached: true,
+              translated_path: cachePathFor(path),
+              needs_rebuild: false,
+            },
+      exportTranslated: () => exportDeferred.promise,
+    });
+    await renderApp();
+    fireEvent.click(toolbarButton("打开 PDF"));
+    await waitFor(() =>
+      expect(tabFileNames()).toEqual(["Alpha.pdf", "Beta.pdf", "Gamma.pdf"]),
+    );
+    await waitFor(() => expect(createdTasks).toHaveLength(5));
+    await waitFor(() => expect(screen.queryByText("正在打开…")).toBeNull());
+
+    fireEvent.click(tabForFile("Alpha.pdf"));
+    await waitFor(() =>
+      expect(
+        within(document.querySelector(".toolbar") as HTMLElement).queryByRole("button", {
+          name: "导出译文",
+        }),
+      ).not.toBeNull(),
+    );
+    fireEvent.click(toolbarButton("导出译文"));
+    await waitFor(() =>
+      expect(
+        invokeMock.mock.calls.filter(([command]) => command === "export_translated_paper"),
+      ).toHaveLength(1),
+    );
+    expect(
+      invokeMock.mock.calls
+        .filter(([command]) => command === "export_translated_paper")
+        .map(([, args]) => args),
+    ).toEqual([
+      {
+        path: "C:\\papers\\Alpha.pdf",
+        translatedPath: "C:\\cache\\Alpha.pdf",
+      },
+    ]);
+    expect((toolbarButton("导出中…") as HTMLButtonElement).disabled).toBe(true);
+
+    fireEvent.click(tabForFile("Beta.pdf"));
+    await waitFor(() =>
+      expect(tabForFile("Beta.pdf").getAttribute("aria-selected")).toBe("true"),
+    );
+    const betaExport = toolbarButton("导出译文") as HTMLButtonElement;
+    expect(betaExport.disabled).toBe(true);
+    expect(betaExport.getAttribute("title")).toBe("另一标签正在导出译文");
+    fireEvent.click(betaExport);
+    expect(
+      invokeMock.mock.calls.filter(([command]) => command === "export_translated_paper"),
+    ).toHaveLength(1);
+
+    fireEvent.click(screen.getByRole("button", { name: "关闭 Gamma.pdf" }));
+    await waitFor(() => expect(tabFileNames()).toEqual(["Alpha.pdf", "Beta.pdf"]));
+    expect(tabForFile("Beta.pdf").getAttribute("aria-selected")).toBe("true");
+
+    await act(async () => {
+      exportDeferred.resolve("D:\\out\\Alpha-translated.pdf");
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    await waitFor(() =>
+      expect((toolbarButton("导出译文") as HTMLButtonElement).disabled).toBe(false),
+    );
+    expect(screen.queryByText(/译文已导出到/)).toBeNull();
+    expect(screen.getByText("已找到本地译文，可切换到“译文”查看")).toBeTruthy();
+
+    fireEvent.click(tabForFile("Alpha.pdf"));
+    await screen.findByText("译文已导出到 D:\\out\\Alpha-translated.pdf");
+    expect((toolbarButton("导出译文") as HTMLButtonElement).disabled).toBe(false);
+  });
+
+  it("keeps export errors on the originating tab and releases the export lock", async () => {
+    const exportDeferred = deferred<string | null>();
+    setupBackend({
+      pick: () => ["C:\\papers\\Alpha.pdf", "C:\\papers\\Beta.pdf"],
+      cacheStatus: (path) => ({
+        cached: true,
+        translated_path: path.includes("Alpha")
+          ? "C:\\cache\\Alpha.pdf"
+          : "C:\\cache\\Beta.pdf",
+        needs_rebuild: false,
+      }),
+      exportTranslated: () => exportDeferred.promise,
+    });
+    await renderApp();
+    fireEvent.click(toolbarButton("打开 PDF"));
+    await waitFor(() => expect(tabFileNames()).toEqual(["Alpha.pdf", "Beta.pdf"]));
+    await waitFor(() => expect(createdTasks).toHaveLength(4));
+    await waitFor(() => expect(screen.queryByText("正在打开…")).toBeNull());
+
+    fireEvent.click(tabForFile("Alpha.pdf"));
+    await waitFor(() =>
+      expect(
+        within(document.querySelector(".toolbar") as HTMLElement).queryByRole("button", {
+          name: "导出译文",
+        }),
+      ).not.toBeNull(),
+    );
+    fireEvent.click(toolbarButton("导出译文"));
+    await waitFor(() =>
+      expect(
+        invokeMock.mock.calls.filter(([command]) => command === "export_translated_paper"),
+      ).toHaveLength(1),
+    );
+
+    fireEvent.click(tabForFile("Beta.pdf"));
+    await waitFor(() =>
+      expect(tabForFile("Beta.pdf").getAttribute("aria-selected")).toBe("true"),
+    );
+    expect((toolbarButton("导出译文") as HTMLButtonElement).disabled).toBe(true);
+
+    await act(async () => {
+      exportDeferred.reject(new Error("导出失败"));
+      await Promise.resolve();
+    });
+    await waitFor(() =>
+      expect((toolbarButton("导出译文") as HTMLButtonElement).disabled).toBe(false),
+    );
+    expect(screen.queryByText("导出失败")).toBeNull();
+
+    fireEvent.click(tabForFile("Alpha.pdf"));
+    await screen.findByText("导出失败");
+    expect((toolbarButton("导出译文") as HTMLButtonElement).disabled).toBe(false);
   });
 });
