@@ -86,6 +86,9 @@ fn settings_view(current: &settings::Settings) -> SettingsView {
         target_language: current.target_language.clone(),
         sync_scroll: current.sync_scroll,
         has_deepl_key: settings::has_deepl_key(),
+        llm_base_url: current.llm_base_url.clone(),
+        llm_model: current.llm_model.clone(),
+        has_llm_key: settings::has_llm_key(),
     }
 }
 
@@ -99,18 +102,14 @@ fn get_settings(app: tauri::AppHandle) -> Result<SettingsView, String> {
 #[tauri::command]
 fn save_settings(app: tauri::AppHandle, input: SaveSettingsInput) -> Result<SettingsView, String> {
     let dir = config_dir(&app)?;
-    let target_language =
-        settings::normalize_target_language(&input.engine, &input.target_language);
-    let next = settings::Settings {
-        engine: input.engine,
-        target_language,
-        sync_scroll: input.sync_scroll,
-    };
+    let current = settings::load_settings(&dir);
+    let next = settings::apply_save(&current, &input);
     settings::save_settings(&dir, &next)?;
-    if let Some(key) = input.deepl_key {
-        if !key.trim().is_empty() {
-            settings::set_deepl_key(key.trim())?;
-        }
+    if let Some(key) = settings::changed_key(input.deepl_key.as_deref()) {
+        settings::set_deepl_key(key)?;
+    }
+    if let Some(key) = settings::changed_key(input.llm_key.as_deref()) {
+        settings::set_llm_key(key)?;
     }
     Ok(settings_view(&next))
 }
@@ -121,12 +120,43 @@ fn clear_deepl_key() -> Result<(), String> {
 }
 
 #[tauri::command]
+fn clear_llm_key() -> Result<(), String> {
+    settings::set_llm_key("")
+}
+
+#[tauri::command]
 async fn test_engine_connection(
     app: tauri::AppHandle,
     state: State<'_, SidecarState>,
     engine: String,
     key: Option<String>,
+    base_url: Option<String>,
+    model: Option<String>,
 ) -> Result<Value, String> {
+    if engine == "llm" {
+        let current = settings::load_settings(&config_dir(&app)?);
+        let resolved = settings::resolve_llm_connection_inputs(
+            &current,
+            base_url.as_deref(),
+            model.as_deref(),
+            key.as_deref(),
+            settings::llm_key(),
+        )?;
+        let handle = state.handle();
+        return tauri::async_runtime::spawn_blocking(move || {
+            handle.call(
+                "test_connection",
+                serde_json::json!({
+                    "engine": "llm",
+                    "key": resolved.key,
+                    "base_url": resolved.base_url,
+                    "model": resolved.model,
+                }),
+            )
+        })
+        .await
+        .map_err(|e| format!("sidecar 任务失败：{e}"))?;
+    }
     if engine == ARGOS_ENGINE {
         let archive = argos_archive(&app)?.to_string_lossy().to_string();
         let model_dir = argos_model_dir(&app)?.to_string_lossy().to_string();
@@ -308,6 +338,7 @@ pub fn run() {
             get_settings,
             save_settings,
             clear_deepl_key,
+            clear_llm_key,
             test_engine_connection,
             generate_translation,
             translated_cache_status,

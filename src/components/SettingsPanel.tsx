@@ -7,6 +7,7 @@ import {
 } from "../lib/engines";
 import {
   clearDeeplKey,
+  clearLlmKey,
   getSettings,
   saveSettings,
   testEngineConnection,
@@ -42,14 +43,19 @@ export function SettingsPanel({ onClose, sourceLanguage }: SettingsPanelProps) {
   const [engine, setEngine] = useState("deepl");
   const [targetLanguage, setTargetLanguage] = useState("zh-CN");
   const [syncScroll, setSyncScroll] = useState(true);
-  const [keyInput, setKeyInput] = useState("");
-  const [hasKey, setHasKey] = useState(false);
+  const [deeplKeyInput, setDeeplKeyInput] = useState("");
+  const [hasDeeplKey, setHasDeeplKey] = useState(false);
+  const [llmBaseUrl, setLlmBaseUrl] = useState("");
+  const [llmModel, setLlmModel] = useState("");
+  const [llmKeyInput, setLlmKeyInput] = useState("");
+  const [hasLlmKey, setHasLlmKey] = useState(false);
   const [saving, setSaving] = useState(false);
   const [testing, setTesting] = useState(false);
   const [checkingModel, setCheckingModel] = useState(false);
   const [message, setMessage] = useState<Message | null>(null);
 
   const isOffline = engine === ARGOS_ENGINE;
+  const isLlm = engine === "llm";
   const targetLanguages = allowedTargetLanguages(engine, TARGET_LANGUAGES);
 
   const onEngineChange = useCallback((value: string) => {
@@ -65,7 +71,10 @@ export function SettingsPanel({ onClose, sourceLanguage }: SettingsPanelProps) {
         setEngine(view.engine);
         setTargetLanguage(normalizeTargetLanguage(view.engine, view.target_language));
         setSyncScroll(view.sync_scroll);
-        setHasKey(view.has_deepl_key);
+        setHasDeeplKey(view.has_deepl_key);
+        setLlmBaseUrl(view.llm_base_url);
+        setLlmModel(view.llm_model);
+        setHasLlmKey(view.has_llm_key);
       })
       .catch((error) => {
         if (active) setMessage({ kind: "error", text: errorMessage(error) });
@@ -94,30 +103,55 @@ export function SettingsPanel({ onClose, sourceLanguage }: SettingsPanelProps) {
         engine,
         target_language: normalizeTargetLanguage(engine, targetLanguage),
         sync_scroll: syncScroll,
-        deepl_key: keyInput.trim() || undefined,
+        deepl_key: deeplKeyInput.trim() || undefined,
+        llm_base_url: llmBaseUrl.trim(),
+        llm_model: llmModel.trim(),
+        llm_key: llmKeyInput.trim() || undefined,
       });
-      setHasKey(view.has_deepl_key);
-      setKeyInput("");
+      setHasDeeplKey(view.has_deepl_key);
+      setHasLlmKey(view.has_llm_key);
+      setLlmBaseUrl(view.llm_base_url);
+      setLlmModel(view.llm_model);
+      setDeeplKeyInput("");
+      setLlmKeyInput("");
       setMessage({ kind: "ok", text: "设置已保存" });
     } catch (error) {
       setMessage({ kind: "error", text: errorMessage(error) });
     } finally {
       setSaving(false);
     }
-  }, [engine, targetLanguage, syncScroll, keyInput]);
+  }, [
+    engine,
+    targetLanguage,
+    syncScroll,
+    deeplKeyInput,
+    llmBaseUrl,
+    llmModel,
+    llmKeyInput,
+  ]);
 
   const onTest = useCallback(async () => {
     setTesting(true);
-    setMessage({ kind: "info", text: "正在测试 DeepL 连接…" });
+    setMessage({
+      kind: "info",
+      text: isLlm ? "正在测试 LLM 连接…" : "正在测试 DeepL 连接…",
+    });
     try {
-      const result = await testEngineConnection("deepl", keyInput.trim() || undefined);
+      const result = isLlm
+        ? await testEngineConnection(
+            "llm",
+            llmKeyInput.trim() || undefined,
+            llmBaseUrl.trim() || undefined,
+            llmModel.trim() || undefined,
+          )
+        : await testEngineConnection("deepl", deeplKeyInput.trim() || undefined);
       setMessage({ kind: result.ok ? "ok" : "error", text: result.detail });
     } catch (error) {
       setMessage({ kind: "error", text: errorMessage(error) });
     } finally {
       setTesting(false);
     }
-  }, [keyInput]);
+  }, [isLlm, deeplKeyInput, llmKeyInput, llmBaseUrl, llmModel]);
 
   const onCheckModel = useCallback(async () => {
     setCheckingModel(true);
@@ -134,13 +168,18 @@ export function SettingsPanel({ onClose, sourceLanguage }: SettingsPanelProps) {
 
   const onClearKey = useCallback(async () => {
     try {
-      await clearDeeplKey();
-      setHasKey(false);
+      if (isLlm) {
+        await clearLlmKey();
+        setHasLlmKey(false);
+      } else {
+        await clearDeeplKey();
+        setHasDeeplKey(false);
+      }
       setMessage({ kind: "ok", text: "已清除已保存的密钥" });
     } catch (error) {
       setMessage({ kind: "error", text: errorMessage(error) });
     }
-  }, []);
+  }, [isLlm]);
 
   return (
     <div className="settings-overlay" onClick={onClose}>
@@ -167,9 +206,7 @@ export function SettingsPanel({ onClose, sourceLanguage }: SettingsPanelProps) {
               <select value={engine} onChange={(event) => onEngineChange(event.target.value)}>
                 <option value="deepl">DeepL</option>
                 <option value={ARGOS_ENGINE}>Argos（离线）</option>
-                <option value="llm" disabled>
-                  LLM（即将支持）
-                </option>
+                <option value="llm">LLM</option>
               </select>
             </label>
 
@@ -181,19 +218,76 @@ export function SettingsPanel({ onClose, sourceLanguage }: SettingsPanelProps) {
                     type="password"
                     autoComplete="off"
                     spellCheck={false}
-                    value={keyInput}
-                    placeholder={hasKey ? "已保存（留空则保持不变）" : "输入 DeepL API 密钥"}
-                    onChange={(event) => setKeyInput(event.target.value)}
+                    value={deeplKeyInput}
+                    placeholder={hasDeeplKey ? "已保存（留空则保持不变）" : "输入 DeepL API 密钥"}
+                    onChange={(event) => setDeeplKeyInput(event.target.value)}
                   />
                 </label>
                 <div className="settings-row">
                   <span className="settings-hint">
-                    {hasKey ? "密钥已安全保存在本机凭据库" : "尚未保存密钥"}
+                    {hasDeeplKey ? "密钥已安全保存在本机凭据库" : "尚未保存密钥"}
                   </span>
                   <button className="btn" onClick={onTest} disabled={testing || saving}>
                     {testing ? "测试中…" : "测试连接"}
                   </button>
-                  {hasKey && (
+                  {hasDeeplKey && (
+                    <button className="btn" onClick={onClearKey} disabled={saving}>
+                      清除密钥
+                    </button>
+                  )}
+                </div>
+              </>
+            )}
+
+            {isLlm && (
+              <>
+                <label className="settings-field">
+                  <span>LLM Base URL</span>
+                  <input
+                    type="text"
+                    autoComplete="off"
+                    spellCheck={false}
+                    required
+                    value={llmBaseUrl}
+                    placeholder="https://api.openai.com/v1"
+                    onChange={(event) => setLlmBaseUrl(event.target.value)}
+                  />
+                </label>
+                <label className="settings-field">
+                  <span>LLM 模型名称</span>
+                  <input
+                    type="text"
+                    autoComplete="off"
+                    spellCheck={false}
+                    required
+                    value={llmModel}
+                    placeholder="gpt-4o-mini"
+                    onChange={(event) => setLlmModel(event.target.value)}
+                  />
+                </label>
+                <label className="settings-field">
+                  <span>LLM API 密钥</span>
+                  <input
+                    type="password"
+                    autoComplete="off"
+                    spellCheck={false}
+                    value={llmKeyInput}
+                    placeholder={
+                      hasLlmKey
+                        ? "已保存（留空则保持不变）"
+                        : "输入 LLM API 密钥（本地服务可留空）"
+                    }
+                    onChange={(event) => setLlmKeyInput(event.target.value)}
+                  />
+                </label>
+                <div className="settings-row">
+                  <span className="settings-hint">
+                    {hasLlmKey ? "密钥已安全保存在本机凭据库" : "尚未保存密钥（本地服务可留空）"}
+                  </span>
+                  <button className="btn" onClick={onTest} disabled={testing || saving}>
+                    {testing ? "测试中…" : "测试连接"}
+                  </button>
+                  {hasLlmKey && (
                     <button className="btn" onClick={onClearKey} disabled={saving}>
                       清除密钥
                     </button>
