@@ -1,4 +1,5 @@
 import math
+import re
 import statistics
 from dataclasses import dataclass, replace
 from typing import Dict, List, Tuple
@@ -119,7 +120,13 @@ def _lines_bbox(lines: List[dict], fallback):
 
 
 SAME_BASELINE_SIZE_FACTOR = 0.35
-SAME_LINE_GAP_FACTOR = 2.0
+SAME_LINE_GAP_FACTOR = 0.8
+SECTION_NUMBER_GAP_FACTOR = 1.5
+_SECTION_NUMBER_PATTERN = re.compile(r"^(?:\d+(?:\.\d+)*|[A-Z](?:\.\d+)*)$")
+
+
+def _is_section_number(text: str) -> bool:
+    return bool(_SECTION_NUMBER_PATTERN.match(text.strip()))
 
 
 def _line_origin_y(line: dict) -> float:
@@ -151,6 +158,12 @@ def _visual_lines(lines: List[dict]) -> List[List[dict]]:
     return groups
 
 
+def _cluster_text(cluster: List[dict]) -> str:
+    return " ".join(
+        text for text in (_line_text(line).strip() for line in cluster) if text
+    )
+
+
 def _split_visual_line_segments(lines: List[dict]) -> List[List[dict]]:
     ordered = sorted(
         lines, key=lambda line: line.get("bbox", (0.0, 0.0, 0.0, 0.0))[0]
@@ -166,7 +179,10 @@ def _split_visual_line_segments(lines: List[dict]) -> List[List[dict]]:
         )
         left = float(line.get("bbox", (0.0, 0.0, 0.0, 0.0))[0])
         size = max(_line_size(previous[-1]), _line_size(line), 1.0)
-        if left - previous_right <= SAME_LINE_GAP_FACTOR * size:
+        gap_factor = SAME_LINE_GAP_FACTOR
+        if _is_section_number(_cluster_text(previous)):
+            gap_factor = max(gap_factor, SECTION_NUMBER_GAP_FACTOR)
+        if left - previous_right <= gap_factor * size:
             previous.append(line)
         else:
             clusters.append([line])
