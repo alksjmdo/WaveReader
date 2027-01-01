@@ -4,7 +4,7 @@
 
 **Blocked by:** none
 
-**Status:** ready-for-agent
+**Status:** resolved
 
 ## Context
 
@@ -33,8 +33,13 @@ Relevant files: `sidecar/wavreader_sidecar/classify.py`, `sidecar/wavreader_side
 
 ## Acceptance
 
-- [ ] Prose containing inline math symbols (`×`, `−`, `≤`, …) is translatable; the GAM sample paragraphs no longer get skipped.
-- [ ] Standalone equations (including `⊗`) are classified as formulas and left untouched.
-- [ ] Numeric/unit-only table cells are not translatable; model-name cells and prose remain translatable.
-- [ ] Blocks with `font_size < 8.0` are not translatable (figure labels untouched).
-- [ ] New unit tests cover the above; `scripts/check.ps1` passes.
+- [x] Prose containing inline math symbols (`×`, `−`, `≤`, …) is translatable; the GAM sample paragraphs no longer get skipped.
+- [x] Standalone equations (including `⊗`) are classified as formulas and left untouched.
+- [x] Numeric/unit-only table cells are not translatable; model-name cells and prose remain translatable.
+- [x] Blocks with `font_size < 8.0` are not translatable (figure labels untouched).
+- [x] New unit tests cover the above; `scripts/check.ps1` passes.
+
+## Comments
+
+- Worker 实现 commit `18724ba`；两轴 review 均 OK with notes（P2：常量重复/未命名阈值、数字千分位未匹配等）。合入 `ba73bcb`，`scripts/check.ps1` 通过（sidecar 227 passed / 1 skipped，含同时合入的 07）。
+- 真实 GAM 冒烟验证：3 段含 `×`/`−` 的正文已译；`⊗` 公式块保留原文；数值/单位单元格不动；4.4–7.3pt 图内标签不再改写。

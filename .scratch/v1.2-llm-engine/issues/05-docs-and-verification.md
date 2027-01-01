@@ -32,6 +32,7 @@
 - 真实端点冒烟（Router 代跑，headless sidecar，DeepSeek）：`GAM_Attention.pdf`（6 页英文）用 LLM（base `https://api.deepseek.com`、model `deepseek-flash`）生成成功：76/76 块、41.3s、ledger 40 词、72 条缓存；重开 `translation_status` 命中缓存；导出 6 页 PDF 正常；换 `deepseek-v4-pro` 缓存身份为 `llm@deepseek-v4-pro@v1` 且未命中（未跑整套重建）。术语一致性抽查：Global Attention Mechanism 3/3、channel attention 9/9、spatial attention 9/9 命中账本译法。
 - 待人工：GUI 对比视图目检后勾「Manual smoke」框，再把本卡置 resolved。
 - 用户体验反馈（GUI 目检 GAM_Attention.pdf 译文）：部分标题未译/被截断（`2 Related Works` 等渲染为 `2…`+橙点）；字号未保持（标题 17.2pt→14.7pt）；表格内容错位/裁切（整表段落被压进第一列并出现橙点）；含数学符号的长段落被整段跳过；图中微小标签被改写。拆成修复卡 06（分类器）与 07（几何/字号），冒烟验收等两卡合入后重跑再勾。
+- 修复后重跑（06/07/08 均已合入，缓存全命中 2.1s）：86 个可译块全部完成、`clipped_blocks=0`、6 页无橙色裁切点；章节标题已译，标题 17.2pt 保持；四张表列对齐、数字与模型行保留、表头译出；图内小标签未动；3 段含数学符号正文已译。剩余小问题（不阻塞）：LLM 把 `4 × 10−4` 译成 `4 × 10−5`（指数变化，prompt 需加强但未 bump PROMPT_VERSION）；SimSun 缺 `⊗`/`−` 等数学字形时符号不显示；参考文献部分英中混排。GUI 对比视图待用户重启 app 后确认。
 
 ## Comments
 

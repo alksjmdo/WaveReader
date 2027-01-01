@@ -4,7 +4,7 @@
 
 **Blocked by:** none
 
-**Status:** ready-for-agent
+**Status:** resolved
 
 ## Context
 
@@ -30,7 +30,14 @@ Relevant files: `sidecar/wavreader_sidecar/paper.py`, `sidecar/wavreader_sidecar
 
 ## Acceptance
 
-- [ ] Same-baseline segments with small horizontal gap merge into one visual line with a space (section headings no longer contain `\n` and fit on one line).
-- [ ] Same-baseline segments with large horizontal gap become separate per-cell `TextBlock`s with their own bboxes; table rows/columns are no longer flattened into one block.
-- [ ] `_insert_full_text` keeps the original `block.font_size` when the translation fits with line-height tolerance (GAM title stays 17.2pt); shrinking/min 6pt/clipping marker still work as fallback.
-- [ ] New unit tests cover heading merge, table-cell split, and title font-size preservation; `scripts/check.ps1` passes.
+- [x] Same-baseline segments with small horizontal gap merge into one visual line with a space (section headings no longer contain `\n` and fit on one line).
+- [x] Same-baseline segments with large horizontal gap become separate per-cell `TextBlock`s with their own bboxes; table rows/columns are no longer flattened into one block.
+- [x] `_insert_full_text` keeps the original `block.font_size` when the translation fits with line-height tolerance (GAM title stays 17.2pt); shrinking/min 6pt/clipping marker still work as fallback.
+- [x] New unit tests cover heading merge, table-cell split, and title font-size preservation; `scripts/check.ps1` passes.
+
+## Comments
+
+- Worker 实现 commit `e24ce15`，两轴 review 均 OK with notes；合入 `2023b63`。
+- 冒烟发现表头 `Parameters / FLOPs / Top-1 Error (%) / Top-5 Error (%)`（间隙 1.2–1.27×字号）被默认 2.0 阈值合并，修复 worker commit `dd452b8`：默认阈值收紧为 0.8，章节编号（`\d+(\.\d+)*` / 附录字母）+ `≤1.5×字号` 仍合并；补回归测试；合入 `cb032b4`。
+- 真实 GAM 冒烟验证：标题 17.2pt 保持；`2 Related Works` 等 4 个章节标题正常译为 `2 相关工作` 等；表头与数据单元格各自成块、列对齐、数字未被动；图内标签保留。
+- 待改进（不阻塞）：纯数字左段在 ≤1.5×字号时可能被当章节编号合并；旋转块容差与 `.ttc` 字体加载建议后续覆盖。

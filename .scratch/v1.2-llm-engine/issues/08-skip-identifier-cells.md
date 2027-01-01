@@ -4,7 +4,7 @@
 
 **Blocked by:** none
 
-**Status:** ready-for-agent
+**Status:** resolved
 
 ## Context
 
@@ -21,6 +21,12 @@ After cards 06/07/07-fix, table cells are individual `TextBlock`s in their own c
 
 ## Acceptance
 
-- [ ] Identifier-like table cells listed above are not translatable (left untouched, no LLM call).
-- [ ] Table headers (`Architecture`, `Parameters`, `FLOPs`, `Top-1 Error (%)`, `Top-5 Error (%)`) and normal prose remain translatable.
-- [ ] New unit tests cover positive/negative cases; `scripts/check.ps1` passes.
+- [x] Identifier-like table cells listed above are not translatable (left untouched, no LLM call).
+- [x] Table headers (`Architecture`, `Parameters`, `FLOPs`, `Top-1 Error (%)`, `Top-5 Error (%)`) and normal prose remain translatable.
+- [x] New unit tests cover positive/negative cases; `scripts/check.ps1` passes.
+
+## Comments
+
+- Worker 实现 commit `4238ce8`（`looks_like_identifier` + 参数化测试），两轴 review 均 OK with notes；合入 `576457f`。
+- 冒烟发现 `ResNet 18 + GAM†` / `ResNet 18 + CBAM†`（缩写紧连脚注符）漏判，修复 worker commit `cd1644e`（token 剥离首尾 `†‡*` 后再判 acronym）；合入 `2769083`。
+- 真实 GAM 重跑（全命中缓存，2.1s）：86 个可译块全部完成，`clipped_blocks=0`，6 页无橙色裁切标记；四张表列对齐、数字与模型行保持原文、表头译出。
