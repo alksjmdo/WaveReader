@@ -9,6 +9,7 @@ from .argos_model import (
 )
 from .deepl import DeepLError, create_engine
 from .engines import ConnectionResult, TranslationEngine
+from .llm import LLMError
 from .paper import PaperInfo, extract_paper
 from .translate import CacheStatus, TranslationResult
 from .translate import export_translation as run_export
@@ -37,7 +38,7 @@ class CoreFacade:
             else:
                 target = create_engine(engine, key, model_dir=model_dir)
             return target.test_connection()
-        except (DeepLError, ArgosError) as exc:
+        except (DeepLError, ArgosError, LLMError) as exc:
             return ConnectionResult(False, str(exc))
 
     def generate_translation(
