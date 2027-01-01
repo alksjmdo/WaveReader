@@ -4,7 +4,7 @@
 
 **Blocked by:** none
 
-**Status:** ready-for-agent
+**Status:** resolved
 
 ## Context
 
@@ -28,7 +28,11 @@ Create `src/lib/tabs.ts` and `src/lib/tabs.test.ts` (vitest).
 
 ## Acceptance
 
-- [ ] `src/lib/tabs.ts` is pure (no React/Tauri/DOM imports) and exposes the helpers above.
-- [ ] Duplicate paths (case-insensitive, slash-normalised) activate the existing tab instead of adding another.
-- [ ] Closing chooses right neighbour else left; last close yields empty state with `activeId: null`.
-- [ ] Unit tests cover all listed cases; `scripts/check.ps1` passes.
+- [x] `src/lib/tabs.ts` is pure (no React/Tauri/DOM imports) and exposes the helpers above.
+- [x] Duplicate paths (case-insensitive, slash-normalised) activate the existing tab instead of adding another.
+- [x] Closing chooses right neighbour else left; last close yields empty state with `activeId: null`.
+- [x] Unit tests cover all listed cases; `scripts/check.ps1` passes.
+
+## Comments
+
+- Worker 实现 commit `f8283ad`；两轴 review（Standards OK with notes：P2 命名/重复查找/注释；Spec OK 无 finding）。合入 `merge: land v1.3 card 01 (Paper Tab state model)`，check.ps1 通过。

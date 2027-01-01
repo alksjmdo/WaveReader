@@ -4,7 +4,7 @@
 
 **Blocked by:** none
 
-**Status:** ready-for-agent
+**Status:** resolved
 
 ## Context
 
@@ -25,7 +25,11 @@ TypeScript (`src/lib/paper.ts` + `src/lib/paper.test.ts`):
 
 ## Acceptance
 
-- [ ] `pick_pdfs` command exists, is registered, supports multi-select with the PDF filter, returns paths in dialog order, and returns `[]` on cancel.
-- [ ] Pure path helper has Rust unit tests (None/empty/order/non-ASCII).
-- [ ] `pickPdfs()` wrapper exists in `src/lib/paper.ts` with a vitest test; old `pick_pdf` still works.
-- [ ] `scripts/check.ps1` passes.
+- [x] `pick_pdfs` command exists, is registered, supports multi-select with the PDF filter, returns paths in dialog order, and returns `[]` on cancel.
+- [x] Pure path helper has Rust unit tests (None/empty/order/non-ASCII).
+- [x] `pickPdfs()` wrapper exists in `src/lib/paper.ts` with a vitest test; old `pick_pdf` still works.
+- [x] `scripts/check.ps1` passes.
+
+## Comments
+
+- Worker 实现 commit `5a24883`；两轴 review 均 OK with notes（P2：路径字符串化重复、`pdf_paths` 命名、pick_pdf 封装可统一）。合入 `merge: land v1.3 card 02 (multi-select picker)`，check.ps1 通过。
