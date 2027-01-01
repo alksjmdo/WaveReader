@@ -21,10 +21,16 @@
 
 ## Acceptance
 
-- [ ] README documents the LLM engine and its settings.
-- [ ] `scripts/check.ps1` passes.
+- [x] README documents the LLM engine and its settings.
+- [x] `scripts/check.ps1` passes.
 - [ ] Manual smoke completes: generate, compare, export, reopen-cache-hit, model-change-rebuild.
-- [ ] A paper with repeated terms shows the same translation for ledger terms across blocks.
+- [x] A paper with repeated terms shows the same translation for ledger terms across blocks.
+
+## Comments
+
+- Worker 完成 README 补充（commit `11468bb`），`scripts/check.ps1` 全通过；两轴 review OK with notes（P2：README 未说明账本提取单独重试、4xx 规则仅限译文请求；slug 规则可补全；账本 JSON 骨架可补；`glossary` 目录名与 GLOSSARY 避用词）。
+- 真实端点冒烟（Router 代跑，headless sidecar，DeepSeek）：`GAM_Attention.pdf`（6 页英文）用 LLM（base `https://api.deepseek.com`、model `deepseek-flash`）生成成功：76/76 块、41.3s、ledger 40 词、72 条缓存；重开 `translation_status` 命中缓存；导出 6 页 PDF 正常；换 `deepseek-v4-pro` 缓存身份为 `llm@deepseek-v4-pro@v1` 且未命中（未跑整套重建）。术语一致性抽查：Global Attention Mechanism 3/3、channel attention 9/9、spatial attention 9/9 命中账本译法。
+- 待人工：GUI 对比视图目检后勾「Manual smoke」框，再把本卡置 resolved。
 
 ## Comments
 
