@@ -118,6 +118,107 @@ def _lines_bbox(lines: List[dict], fallback):
     )
 
 
+SAME_BASELINE_SIZE_FACTOR = 0.35
+SAME_LINE_GAP_FACTOR = 2.0
+
+
+def _line_origin_y(line: dict) -> float:
+    for span in line.get("spans", []):
+        origin = span.get("origin")
+        if origin:
+            return float(origin[1])
+    bbox = line.get("bbox")
+    if bbox:
+        return (float(bbox[1]) + float(bbox[3])) / 2
+    return 0.0
+
+
+def _same_baseline(first: dict, second: dict) -> bool:
+    size = min(_line_size(first) or 1.0, _line_size(second) or 1.0)
+    tolerance = max(1.5, SAME_BASELINE_SIZE_FACTOR * size)
+    return abs(_line_origin_y(first) - _line_origin_y(second)) <= tolerance
+
+
+def _visual_lines(lines: List[dict]) -> List[List[dict]]:
+    groups: List[List[dict]] = []
+    for line in lines:
+        for group in groups:
+            if _same_baseline(group[0], line):
+                group.append(line)
+                break
+        else:
+            groups.append([line])
+    return groups
+
+
+def _split_visual_line_segments(lines: List[dict]) -> List[List[dict]]:
+    ordered = sorted(
+        lines, key=lambda line: line.get("bbox", (0.0, 0.0, 0.0, 0.0))[0]
+    )
+    clusters: List[List[dict]] = [[ordered[0]]]
+    for line in ordered[1:]:
+        previous = clusters[-1]
+        previous_boxes = [
+            segment["bbox"] for segment in previous if segment.get("bbox")
+        ]
+        previous_right = (
+            max(float(box[2]) for box in previous_boxes) if previous_boxes else 0.0
+        )
+        left = float(line.get("bbox", (0.0, 0.0, 0.0, 0.0))[0])
+        size = max(_line_size(previous[-1]), _line_size(line), 1.0)
+        if left - previous_right <= SAME_LINE_GAP_FACTOR * size:
+            previous.append(line)
+        else:
+            clusters.append([line])
+    return clusters
+
+
+def _merge_line_segments(segments: List[dict]) -> dict:
+    if len(segments) == 1:
+        return segments[0]
+    spans: List[dict] = []
+    for segment in segments:
+        segment_spans = segment.get("spans", [])
+        if spans and segment_spans:
+            previous_text = spans[-1].get("text", "")
+            next_text = segment_spans[0].get("text", "")
+            if (
+                previous_text
+                and not previous_text[-1].isspace()
+                and next_text
+                and not next_text[0].isspace()
+            ):
+                spacer = dict(spans[-1])
+                spacer["text"] = " "
+                spans.append(spacer)
+        spans.extend(segment_spans)
+    return {
+        "bbox": _lines_bbox(segments, segments[0].get("bbox", (0.0, 0.0, 0.0, 0.0))),
+        "dir": segments[0].get("dir", (1.0, 0.0)),
+        "spans": spans,
+    }
+
+
+def _split_body_blocks(body_lines: List[dict]) -> List[List[dict]]:
+    if _block_rotation(body_lines) != 0:
+        return [body_lines]
+    blocks: List[List[dict]] = []
+    pending: List[dict] = []
+    for visual_line in _visual_lines(body_lines):
+        clusters = _split_visual_line_segments(visual_line)
+        if len(clusters) == 1:
+            pending.append(_merge_line_segments(clusters[0]))
+            continue
+        if pending:
+            blocks.append(pending)
+            pending = []
+        for cluster in clusters:
+            blocks.append([_merge_line_segments(cluster)])
+    if pending:
+        blocks.append(pending)
+    return blocks
+
+
 def _line_rotation(line: dict) -> int:
     dx, dy = line.get("dir", (1.0, 0.0))
     angle = math.degrees(math.atan2(-dy, dx))
@@ -391,9 +492,9 @@ def page_text_blocks(page: "fitz.Page") -> List[TextBlock]:
             text_block = _text_block(page, [line], tuple(line["bbox"]), drop_cap=True)
             if text_block.text:
                 blocks.append(text_block)
-        if body_lines:
+        for block_lines in _split_body_blocks(body_lines):
             text_block = _text_block(
-                page, body_lines, _lines_bbox(body_lines, fallback)
+                page, block_lines, _lines_bbox(block_lines, fallback)
             )
             if text_block.text:
                 blocks.append(text_block)
