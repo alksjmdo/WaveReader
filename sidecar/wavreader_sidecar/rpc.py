@@ -4,6 +4,7 @@ from typing import Any, Callable, Dict, Optional
 from .argos_model import ArgosError
 from .deepl import DeepLError
 from .facade import CoreFacade
+from .llm import LLMError
 from .paper import PaperError
 
 PARSE_ERROR = -32700
@@ -162,7 +163,7 @@ def handle_request(
         result = _dispatch(facade, method, params, notify)
     except RpcError as exc:
         return exc.response(request_id)
-    except (PaperError, DeepLError, ArgosError) as exc:
+    except (PaperError, DeepLError, ArgosError, LLMError) as exc:
         return error_response(request_id, PAPER_ERROR, str(exc))
     except Exception as exc:
         return error_response(request_id, INTERNAL_ERROR, f"内部错误：{exc}")

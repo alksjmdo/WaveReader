@@ -6,6 +6,7 @@ from typing import Callable, Dict, Optional, Tuple
 from .argos import ArgosEngine
 from .argos_model import ARGOS_ENGINE, ArgosError
 from .engines import ConnectionResult
+from .llm import LLMEngine
 
 FREE_HOST = "https://api-free.deepl.com"
 PRO_HOST = "https://api.deepl.com"
@@ -113,7 +114,13 @@ class DeepLEngine:
         }
 
 
-def create_engine(name: str, key: str = "", model_dir: Optional[str] = None):
+def create_engine(
+    name: str,
+    key: str = "",
+    model_dir: Optional[str] = None,
+    base_url: str = "",
+    model: str = "",
+):
     if name == "deepl":
         if not key.strip():
             raise DeepLError("请先填写 DeepL 密钥")
@@ -123,5 +130,5 @@ def create_engine(name: str, key: str = "", model_dir: Optional[str] = None):
             raise ArgosError("离线模型尚未准备，请重新安装 WaveReader")
         return ArgosEngine(model_dir)
     if name == "llm":
-        raise DeepLError("LLM 引擎尚未支持")
+        return LLMEngine(base_url, model, key)
     raise DeepLError(f"未知翻译引擎：{name}")
