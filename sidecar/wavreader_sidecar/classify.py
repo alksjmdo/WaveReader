@@ -36,6 +36,21 @@ NUMERIC_CELL_PATTERN = re.compile(
     + r")*"
     + r"\s*(?:%|[MKGB])?\s*[\)\]\}]?\s*$"
 )
+# Table cells holding model/architecture names stay in the source language.
+# Rule: a short (<=40 chars) source-language identifier with no sentence
+# punctuation, starting with a camel-case model token plus an optional
+# number/letter-number variant (ResNet 18, MobileNet V2), followed only by
+# '+' separators, upper-case acronyms, footnote marks, or short
+# parenthetical codes such as (gc*). No lower-case English words of length
+# >=3 are allowed outside the model token and parentheses.
+IDENTIFIER_MAX_CHARS = 40
+IDENTIFIER_SENTENCE_PUNCTUATION = frozenset(".:;!?")
+IDENTIFIER_FOOTNOTE_MARKS = frozenset("†‡")
+IDENTIFIER_MODEL_PATTERN = re.compile(
+    r"^[A-Z][a-z]+(?:[A-Z][a-z0-9]*)+(?:\s+[A-Z]?\d+)?"
+)
+IDENTIFIER_PARENTHETICAL_PATTERN = re.compile(r"\([A-Za-z0-9*+\-_/]{1,12}\)")
+IDENTIFIER_ACRONYM_PATTERN = re.compile(r"^[A-Z][A-Z0-9-]{0,11}$")
 
 
 def looks_like_citation(text: str) -> bool:
@@ -44,6 +59,35 @@ def looks_like_citation(text: str) -> bool:
 
 def looks_like_numeric(text: str) -> bool:
     return bool(NUMERIC_CELL_PATTERN.match(text.strip()))
+
+
+def looks_like_identifier(text: str) -> bool:
+    candidate = text.strip()
+    if not candidate or len(candidate) > IDENTIFIER_MAX_CHARS:
+        return False
+    if any(char in IDENTIFIER_SENTENCE_PUNCTUATION for char in candidate):
+        return False
+    if any(
+        ord(char) > 127 and char not in IDENTIFIER_FOOTNOTE_MARKS
+        for char in candidate
+    ):
+        return False
+    match = IDENTIFIER_MODEL_PATTERN.match(candidate)
+    if not match:
+        return False
+    remainder = IDENTIFIER_PARENTHETICAL_PATTERN.sub(" ", candidate[match.end():])
+    if "(" in remainder or ")" in remainder:
+        return False
+    tokens = remainder.replace("+", " + ").split()
+    for token in tokens:
+        if token == "+" or all(
+            char in IDENTIFIER_FOOTNOTE_MARKS for char in token
+        ):
+            continue
+        if IDENTIFIER_ACRONYM_PATTERN.match(token):
+            continue
+        return False
+    return True
 
 
 def looks_like_formula(text: str) -> bool:
@@ -92,6 +136,8 @@ def is_translatable(block: TextBlock) -> bool:
     if looks_like_citation(text):
         return False
     if looks_like_numeric(text):
+        return False
+    if looks_like_identifier(text):
         return False
     if looks_like_formula(text):
         return False
