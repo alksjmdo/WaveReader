@@ -40,12 +40,14 @@ NUMERIC_CELL_PATTERN = re.compile(
 # Rule: a short (<=40 chars) source-language identifier with no sentence
 # punctuation, starting with a camel-case model token plus an optional
 # number/letter-number variant (ResNet 18, MobileNet V2), followed only by
-# '+' separators, upper-case acronyms, footnote marks, or short
+# '+' separators, upper-case acronyms (with trailing footnote marks such as
+# CBAM† or CBAM* stripped before matching), footnote marks, or short
 # parenthetical codes such as (gc*). No lower-case English words of length
 # >=3 are allowed outside the model token and parentheses.
 IDENTIFIER_MAX_CHARS = 40
 IDENTIFIER_SENTENCE_PUNCTUATION = frozenset(".:;!?")
-IDENTIFIER_FOOTNOTE_MARKS = frozenset("†‡")
+IDENTIFIER_FOOTNOTE_MARKS = frozenset("†‡*")
+IDENTIFIER_FOOTNOTE_MARK_CHARS = "".join(sorted(IDENTIFIER_FOOTNOTE_MARKS))
 IDENTIFIER_MODEL_PATTERN = re.compile(
     r"^[A-Z][a-z]+(?:[A-Z][a-z0-9]*)+(?:\s+[A-Z]?\d+)?"
 )
@@ -80,9 +82,10 @@ def looks_like_identifier(text: str) -> bool:
         return False
     tokens = remainder.replace("+", " + ").split()
     for token in tokens:
-        if token == "+" or all(
-            char in IDENTIFIER_FOOTNOTE_MARKS for char in token
-        ):
+        if token == "+":
+            continue
+        token = token.strip(IDENTIFIER_FOOTNOTE_MARK_CHARS)
+        if not token:
             continue
         if IDENTIFIER_ACRONYM_PATTERN.match(token):
             continue
