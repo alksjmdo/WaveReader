@@ -1,6 +1,10 @@
 import pytest
 
-from wavreader_sidecar.classify import is_translatable, looks_like_formula
+from wavreader_sidecar.classify import (
+    is_translatable,
+    looks_like_formula,
+    looks_like_identifier,
+)
 from wavreader_sidecar.paper import TextBlock
 
 
@@ -75,11 +79,48 @@ def test_numeric_and_unit_only_cells_are_not_translatable(text):
     "text",
     [
         "ResNet 18",
+        "ResNet 18†",
+        "ResNet 50",
+        "ResNet 50 + SE",
+        "ResNet 50 + CBAM",
+        "ResNet 18 + GAM (gc*)",
+        "ResNet 18 + GAM (ch*sp)†",
+        "MobileNet V2",
+        "MobileNet V2 + SE",
+        "MobileNet V2 + CBAM",
+    ],
+)
+def test_identifier_like_table_cells_are_not_translatable(text):
+    assert looks_like_identifier(text)
+    assert not is_translatable(block(text))
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
         "Architecture",
+        "Parameters",
+        "FLOPs",
+        "Top-1 Error (%)",
+        "Top-5 Error (%)",
         "The encoder maps the input features to a compact representation.",
     ],
 )
-def test_model_names_and_prose_remain_translatable(text):
+def test_headers_and_plain_prose_are_not_identifiers(text):
+    assert not looks_like_identifier(text)
+    assert is_translatable(block(text))
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "ResNet 18 outperforms the baseline on all benchmarks.",
+        "We compare ResNet 50 + CBAM with MobileNet V2 in Table 3.",
+        "Our model adds GAM to MobileNet V2 and improves accuracy.",
+    ],
+)
+def test_prose_containing_model_names_remains_translatable(text):
+    assert not looks_like_identifier(text)
     assert is_translatable(block(text))
 
 
