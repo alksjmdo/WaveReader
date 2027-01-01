@@ -4,7 +4,7 @@
 
 **Blocked by:** 03
 
-**Status:** ready-for-agent
+**Status:** resolved
 
 ## Context
 
@@ -24,9 +24,14 @@ In `src/App.tsx` (and any small helpers in `src/lib/tabs.ts` if genuinely needed
 
 ## Acceptance
 
-- [ ] Only one generation runs globally; other tabs’ generate buttons disabled with hint while locked; switching tabs during generation allowed.
-- [ ] Progress/completion/errors attach to the generating tab even if inactive; lock released on success/failure.
-- [ ] Generating tab cannot close via ×/toolbar/Ctrl+W; other tabs can; after completion it closes normally.
-- [ ] Export is single-flight and attributed to the correct active tab; stale completion cannot leak into another tab.
-- [ ] Cache-hit lookup/load is per tab, isolated across tabs/closed tabs, and does not force the view away from Original.
-- [ ] New tests cover all above; `scripts/check.ps1` passes.
+- [x] Only one generation runs globally; other tabs’ generate buttons disabled with hint while locked; switching tabs during generation allowed.
+- [x] Progress/completion/errors attach to the generating tab even if inactive; lock released on success/failure.
+- [x] Generating tab cannot close via ×/toolbar/Ctrl+W; other tabs can; after completion it closes normally.
+- [x] Export is single-flight and attributed to the correct active tab; stale completion cannot leak into another tab.
+- [x] Cache-hit lookup/load is per tab, isolated across tabs/closed tabs, and does not force the view away from Original.
+- [x] New tests cover all above; `scripts/check.ps1` passes.
+
+## Comments
+
+- Worker 实现 commit `a92f6c7`（`App.tsx` 生成全局锁/进度归属/生成中禁关、导出单飞与归属、5 个 App 级 deferred 测试）；两轴 review 均 OK with notes（P2：导出锁 `exportInFlight`/`exportingTab`/`tab.exporting` 三处表示可收敛；导出中关闭发起标签后其他标签提示“另一标签正在导出译文”略误导；生成中进入 Compare View 与导出中关标签后的锁释放未单测）。
+- 合入 `merge: land v1.3 card 04 (translation and export isolation)`。已知限制：导出中的标签允许关闭，全局锁保持到后端返回，迟到结果丢弃；`scripts/check.ps1` 全绿（vitest 59、cargo 28、pytest 250+1 skip）。
