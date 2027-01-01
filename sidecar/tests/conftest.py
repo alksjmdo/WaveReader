@@ -119,6 +119,77 @@ def duplicate_paper(tmp_path_factory) -> str:
     return str(path)
 
 
+STYLE_PARAGRAPH = (
+    "Alpha serif paragraph with several words to wrap across lines so "
+    "alignment and spacing can be observed clearly in the rebuilt page for "
+    "comparison. Additional sentences keep this paragraph long enough that "
+    "the source occupies several lines while the translation still has room "
+    "to keep its original font size."
+)
+STYLE_HEADING = "Centered Sans Heading"
+STYLE_ITALIC = "Beta italic serif emphasis line."
+
+
+def _write_styled_paper(path: str) -> None:
+    doc = fitz.open()
+    page = doc.new_page(width=595, height=842)
+    page.insert_textbox(
+        fitz.Rect(72, 72, 523, 180),
+        STYLE_PARAGRAPH,
+        fontname="tiro",
+        fontsize=11,
+        color=(0.1, 0.2, 0.7),
+        lineheight=1.4,
+    )
+    page.insert_textbox(
+        fitz.Rect(72, 220, 523, 260),
+        STYLE_HEADING,
+        fontname="hebo",
+        fontsize=20,
+        align=fitz.TEXT_ALIGN_CENTER,
+    )
+    page.insert_textbox(
+        fitz.Rect(72, 300, 523, 340),
+        STYLE_ITALIC,
+        fontname="tiit",
+        fontsize=12,
+        color=(0.7, 0.1, 0.1),
+    )
+    doc.save(path)
+    doc.close()
+
+
+@pytest.fixture(scope="session")
+def styled_paper(tmp_path_factory) -> str:
+    path = tmp_path_factory.mktemp("fixtures") / "styled_paper.pdf"
+    _write_styled_paper(str(path))
+    return str(path)
+
+
+ROTATED_STAMP = "arXiv:2202.09741v5  [cs.CV]  11 Jul 2022"
+
+
+def _write_rotated_paper(path: str) -> None:
+    doc = fitz.open()
+    page = doc.new_page(width=595, height=842)
+    page.insert_textbox(
+        fitz.Rect(24, 120, 44, 420),
+        ROTATED_STAMP,
+        fontsize=11,
+        fontname="helv",
+        rotate=90,
+    )
+    doc.save(path)
+    doc.close()
+
+
+@pytest.fixture(scope="session")
+def rotated_paper(tmp_path_factory) -> str:
+    path = tmp_path_factory.mktemp("fixtures") / "rotated_paper.pdf"
+    _write_rotated_paper(str(path))
+    return str(path)
+
+
 @pytest.fixture
 def stub_engine() -> StubEngine:
     return StubEngine()

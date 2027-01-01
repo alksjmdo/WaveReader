@@ -17,7 +17,7 @@ from .rebuild import build_translated
 
 Progress = Optional[Callable[[int, int, str], None]]
 
-REBUILD_FORMAT = 2
+REBUILD_FORMAT = 3
 BUILD_MARKER = "build.json"
 
 
@@ -216,6 +216,9 @@ def generate_translation(
         translations = [
             (block, stored[key]) for block, key in entries if key in stored
         ]
+        translations.extend(
+            (block, block.text) for block in blocks if block.drop_cap
+        )
         clipped = build_translated(doc, translations, target_language, min_font_size)
         output = directory / "translated.pdf"
         tmp = directory / "translated.tmp.pdf"

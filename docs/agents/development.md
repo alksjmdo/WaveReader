@@ -34,7 +34,7 @@ sidecar/build.ps1        # 校验/下载离线模型并构建 PyInstaller sideca
 pnpm tauri build
 ```
 
-- 若仓库存在本地 `.cargo/config.toml`，Rust 产物可能在 `C:\cargo-target\WaveReader`，而不是 `src-tauri/target`。debug 可执行文件是 `<cargo-target>/debug/wavreader.exe`。
+- Rust 产物默认在 `src-tauri/target`（已在 `.gitignore` 忽略）。debug 可执行文件是 `src-tauri/target/debug/wavreader.exe`。
 - 离线模型归档在 `src-tauri/argos-models/translate-en_zh-1_9.argosmodel`，不进 Git；`sidecar/build.ps1` 会调用 `fetch-argos-model.ps1` 校验 SHA-256。
 - 真实模型单测需设置 `WAVREADER_ARGOS_MODEL_DIR` 指向解压后的模型目录，否则跳过。
 

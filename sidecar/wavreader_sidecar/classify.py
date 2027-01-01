@@ -45,7 +45,7 @@ def looks_like_code(block: TextBlock) -> bool:
 
 def is_translatable(block: TextBlock) -> bool:
     text = block.text.strip()
-    if not text:
+    if not text or block.drop_cap or block.decoration:
         return False
     if looks_like_citation(text):
         return False
