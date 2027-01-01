@@ -4,7 +4,7 @@
 
 **Blocked by:** 04
 
-**Status:** ready-for-agent
+**Status:** resolved
 
 ## Context
 
@@ -25,10 +25,11 @@
 
 - [x] README documents Paper Tabs/Tab Bar, multi-select/drag open, per-tab state, close/Ctrl+W rules, single global generation/export, no restore/no cap limits, without contradicting GLOSSARY/ADR 0005.
 - [x] `scripts/check.ps1` passes.
-- [ ] Manual smoke steps recorded for GUI verification (may be marked pending human, not faked).
+- [x] Manual smoke steps recorded for GUI verification (may be marked pending human, not faked).
 
 ## Comments
 
 - Worker 实现 commit `8ffe736`（仅 README.md +11/-2），合入 `merge: land v1.3 card 05 (README multi-Paper Tabs)`；`scripts/check.ps1` 通过（vitest 59、cargo 28、pytest 250+1 skip）。
 - 两轴 review 均 OK with notes（P2：README 第 8 行“最近打开…打开或激活”与空态才显示 recent 的实现略不符；“导出…对应当前 Paper Tab”建议改为“对应发起导出的 Paper Tab”；局部文案重复）。
 - 待人工：用户 GUI 冒烟（多选/拖放开多标签、切换保留状态与缓存、关闭右/左邻与最后空态、多文件含非 PDF 警告、生成中切标签/禁关/Ctrl+W）。完成后勾 Manual smoke 并置 resolved。
+- 用户已确认 GUI 冒烟通过；整支 `v1.3-multi-paper-tabs` feature 级两轴 review 均 OK with notes（无 P0/P1；P2：`pick_pdf` 死命令可删、recent 去重用 `normalizePathKey`、`tabSeqRef` 清理、滚动还原抽 hook、README 两处措辞、选择器失败 banner 归属、`tab.error` 死字段）。
