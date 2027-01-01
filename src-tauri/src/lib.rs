@@ -210,6 +210,8 @@ async fn generate_translation(
         settings::deepl_key()
             .filter(|value| !value.is_empty())
             .ok_or("请先在设置中填写 DeepL 密钥")?
+    } else if current.engine == "llm" {
+        settings::llm_key().unwrap_or_default()
     } else {
         String::new()
     };
@@ -227,6 +229,9 @@ async fn generate_translation(
             serde_json::json!(argos_archive(&app)?.to_string_lossy().to_string());
         params["argos_model_dir"] =
             serde_json::json!(argos_model_dir(&app)?.to_string_lossy().to_string());
+    } else if current.engine == "llm" {
+        params["base_url"] = serde_json::json!(current.llm_base_url);
+        params["model"] = serde_json::json!(current.llm_model);
     }
     let handle = state.handle();
     let emit_app = app.clone();
@@ -260,6 +265,8 @@ async fn translated_cache_status(
     if current.engine == ARGOS_ENGINE {
         params["argos_model_dir"] =
             serde_json::json!(argos_model_dir(&app)?.to_string_lossy().to_string());
+    } else if current.engine == "llm" {
+        params["model"] = serde_json::json!(current.llm_model);
     }
     let handle = state.handle();
     tauri::async_runtime::spawn_blocking(move || handle.call("translation_status", params))
@@ -300,6 +307,8 @@ async fn export_translated_paper(
     if current.engine == ARGOS_ENGINE {
         params["argos_model_dir"] =
             serde_json::json!(argos_model_dir(&app)?.to_string_lossy().to_string());
+    } else if current.engine == "llm" {
+        params["model"] = serde_json::json!(current.llm_model);
     }
     let handle = state.handle();
     tauri::async_runtime::spawn_blocking(move || handle.call("export_translation", params))

@@ -45,6 +45,15 @@ def _require_string(params: Dict[str, Any], name: str) -> str:
     return value
 
 
+def _optional_string(params: Dict[str, Any], name: str) -> str:
+    value = params.get(name)
+    if value is None:
+        return ""
+    if not isinstance(value, str):
+        raise RpcError(INVALID_PARAMS, f"{name} 必须是字符串")
+    return value
+
+
 def _generate_progress(
     notify: Optional[Callable[[Dict[str, Any]], None]],
 ) -> Optional[Callable[[int, int, str], None]]:
@@ -113,6 +122,7 @@ def _dispatch(
             argos_model_dir=argos_model_dir
             if isinstance(argos_model_dir, str) and argos_model_dir
             else None,
+            model=_optional_string(params, "model"),
         )
     if method == "export_translation":
         translated_path = params.get("translated_path")
@@ -129,6 +139,7 @@ def _dispatch(
             argos_model_dir=argos_model_dir
             if isinstance(argos_model_dir, str) and argos_model_dir
             else None,
+            model=_optional_string(params, "model"),
         )
     if method == "generate_translation":
         path = _require_string(params, "path")
@@ -139,12 +150,16 @@ def _dispatch(
         source = params.get("source_language")
         argos_archive = params.get("argos_archive")
         argos_model_dir = params.get("argos_model_dir")
+        base_url = _optional_string(params, "base_url")
+        model = _optional_string(params, "model")
         return facade.generate_translation(
             path=path,
             engine=engine,
             target_language=target_language,
             cache_root=cache_root,
             key=key if isinstance(key, str) else "",
+            base_url=base_url,
+            model=model,
             source_language=source if isinstance(source, str) and source else None,
             concurrency=int(params.get("concurrency", 4)),
             min_font_size=float(params.get("min_font_size", 6.0)),
