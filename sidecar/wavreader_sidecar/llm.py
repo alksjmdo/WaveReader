@@ -234,6 +234,22 @@ class LLMEngine:
         self._ledger = dict(ledger) if ledger else {}
         self._context = context
 
+    @property
+    def base_url(self) -> str:
+        return self._base_url
+
+    @property
+    def model(self) -> str:
+        return self._model
+
+    @property
+    def key(self) -> str:
+        return self._key
+
+    @property
+    def transport(self) -> HttpTransport:
+        return self._transport
+
     def test_connection(self) -> ConnectionResult:
         messages = [{"role": "user", "content": "ping"}]
         try:
