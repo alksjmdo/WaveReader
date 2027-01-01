@@ -4,7 +4,7 @@
 
 **Blocked by:** 01, 02
 
-**Status:** ready-for-agent
+**Status:** resolved
 
 ## Context
 
@@ -33,9 +33,16 @@ Read `GLOSSARY.md` (**Paper Tab**, **Tab Bar**), `docs/adr/0005-multi-paper-tabs
 
 ## Acceptance
 
-- [ ] Tab Bar renders above toolbar when ≥1 tab (including one tab), with active filename, full-path tooltip, generating indicator, close ×, `+`; horizontal overflow handled in CSS.
-- [ ] Toolbar “打开 PDF”, Tab Bar `+`, multi-file drop, and recent clicks open/activate tabs; never replace the current Paper; duplicate path activates existing tab.
-- [ ] Switching tabs restores view, page, scale, scroll positions, loaded Translated Paper and per-tab notices/errors.
-- [ ] Closing activates right neighbour else left, or returns to empty state after the last tab; tab PDF tasks destroyed; late results ignored; `Ctrl+W` closes active tab except while generating.
-- [ ] Multi-file drop skips non-PDF/unreadable files with one global warning; all-fail leaves tabs unchanged.
-- [ ] New component/app tests cover the above; `scripts/check.ps1` passes.
+- [x] Tab Bar renders above toolbar when ≥1 tab (including one tab), with active filename, full-path tooltip, generating indicator, close ×, `+`; horizontal overflow handled in CSS.
+- [x] Toolbar “打开 PDF”, Tab Bar `+`, multi-file drop, and recent clicks open/activate tabs; never replace the current Paper; duplicate path activates existing tab.
+- [x] Switching tabs restores view, page, scale, scroll positions, loaded Translated Paper and per-tab notices/errors.
+- [x] Closing activates right neighbour else left, or returns to empty state after the last tab; tab PDF tasks destroyed; late results ignored; `Ctrl+W` closes active tab except while generating.
+- [x] Multi-file drop skips non-PDF/unreadable files with one global warning; all-fail leaves tabs unchanged.
+- [x] New component/app tests cover the above; `scripts/check.ps1` passes.
+
+## Comments
+
+- Worker 实现 commit `9ad75a7`（App 多标签壳 + PaperTabs 组件 + 658 行 App 测试），合入 `40444a3`。
+- 两轴 review：Spec OK with notes；Standards 报的“缺全局生成/导出互斥锁”属于拆卡时划给卡片 04 的范围（本卡只要求基本挂接与字段预留），合并在 04 解决。
+- Review 发现 P1：固定 120ms 滚动还原在真实 WebView 下会被 canvas 异步布局钳回 0。修复 worker commit `e00c8c6`（RestoreSession + rAF 循环至布局生效/2s 上限、按 pane 释放锁、key 重建 pane、新增延迟译文滚动测试），合入 `merge: fix v1.3 card 03 scroll restore and aria label`；同时修正 `PaperTabs` `aria-label` 为中文。
+- 备注：recent 列表仅在零标签空态显示（点击即新开标签），已有标签时的重复路径激活由选择器/拖放覆盖验证；旧 `activeTab.error` 字段目前保留未用。
