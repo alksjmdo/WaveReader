@@ -21,8 +21,12 @@ A generated PDF that keeps a Paper's layout and images while replacing each Text
 _Avoid_: Translation file, output PDF
 
 **Translation Engine**:
-A component that turns Text Blocks into Target Language text. v1 ships DeepL (cloud service) and Argos (local, offline model); an LLM option is planned.
+A component that turns Text Blocks into Target Language text. Ships DeepL (cloud service), Argos (local, offline model), and LLM (any OpenAI-compatible endpoint).
 _Avoid_: Translator, model (for the engine itself)
+
+**Terminology Ledger**:
+The fixed set of one term → one translation decisions extracted from a Paper before its Text Blocks are translated, so the same concept reads the same in every Text Block.
+_Avoid_: glossary (that is this project's word list), term list
 
 **Offline Model**:
 A translation model bundled with the app and run locally by a Translation Engine with no network access. v1 bundles the Argos English→简体中文 model.
@@ -30,6 +34,7 @@ _Avoid_: local service, model package
 
 **Target Language**:
 The language Text Blocks are translated into.
+_Avoid_: Output language
 
 **Compare View**:
 The side-by-side view pairing Original and Translated Paper page-aligned, with optional synchronized scrolling.
