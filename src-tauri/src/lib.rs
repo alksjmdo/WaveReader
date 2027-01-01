@@ -19,6 +19,22 @@ fn pick_pdf() -> Result<Option<String>, String> {
     Ok(file.map(|p| p.to_string_lossy().to_string()))
 }
 
+fn pdf_paths(paths: Option<Vec<PathBuf>>) -> Vec<String> {
+    paths
+        .unwrap_or_default()
+        .into_iter()
+        .map(|path| path.to_string_lossy().to_string())
+        .collect()
+}
+
+#[tauri::command]
+fn pick_pdfs() -> Result<Vec<String>, String> {
+    let files = rfd::FileDialog::new()
+        .add_filter("PDF", &["pdf"])
+        .pick_files();
+    Ok(pdf_paths(files))
+}
+
 #[tauri::command]
 async fn read_pdf(path: String) -> Result<String, String> {
     let bytes = std::fs::read(&path).map_err(|e| format!("无法读取文件：{e}"))?;
@@ -342,6 +358,7 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             pick_pdf,
+            pick_pdfs,
             read_pdf,
             open_paper,
             get_settings,
@@ -362,4 +379,45 @@ pub fn run() {
             }
         }
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn pdf_paths_returns_empty_when_dialog_cancelled() {
+        assert!(pdf_paths(None).is_empty());
+    }
+
+    #[test]
+    fn pdf_paths_returns_empty_for_empty_selection() {
+        assert!(pdf_paths(Some(Vec::new())).is_empty());
+    }
+
+    #[test]
+    fn pdf_paths_preserves_dialog_order() {
+        let selected = vec![
+            PathBuf::from("C:/papers/first.pdf"),
+            PathBuf::from("C:/papers/second.pdf"),
+            PathBuf::from("C:/papers/third.pdf"),
+        ];
+        assert_eq!(
+            pdf_paths(Some(selected)),
+            vec![
+                "C:/papers/first.pdf",
+                "C:/papers/second.pdf",
+                "C:/papers/third.pdf",
+            ]
+        );
+    }
+
+    #[test]
+    fn pdf_paths_keeps_non_ascii_and_space_paths() {
+        let selected = vec![PathBuf::from("C:/论文 目录/第一篇 论文.pdf")];
+        assert_eq!(
+            pdf_paths(Some(selected)),
+            vec!["C:/论文 目录/第一篇 论文.pdf"]
+        );
+    }
 }
