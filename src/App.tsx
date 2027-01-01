@@ -1,10 +1,25 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
 import type { PDFDocumentProxy } from "pdfjs-dist";
 import { loadPdfFromBase64 } from "./lib/pdf";
-import { languageName, openPaper, totalTextBlocks, type PaperInfo } from "./lib/paper";
+import {
+  languageName,
+  openPaper,
+  pickPdfs,
+  totalTextBlocks,
+  type PaperInfo,
+} from "./lib/paper";
+import {
+  activateTab,
+  addOrActivateTab,
+  closeTab,
+  findTabByPath,
+  updateTab,
+  type PaperTabBase,
+  type PaperTabState,
+} from "./lib/tabs";
 import {
   generateTranslation,
   translationStatus,
@@ -12,6 +27,7 @@ import {
 } from "./lib/translation";
 import { getSettings } from "./lib/settings";
 import { offsetForPosition, pageAtOffset, type PageSlot } from "./lib/scrollSync";
+import { PaperTabs } from "./components/PaperTabs";
 import { PdfPane } from "./components/PdfPane";
 import { SettingsPanel } from "./components/SettingsPanel";
 import "./App.css";
@@ -23,9 +39,49 @@ const SCALE_STEP = 0.15;
 const SCROLL_LINE = 8;
 const SYNC_GUARD_MS = 50;
 const SYNC_JUMP_GUARD_MS = 700;
+const RESTORE_LOCK_MS = 120;
 
 type View = "original" | "translated" | "compare";
 type Pane = "original" | "translated";
+
+interface TabScroll {
+  original: number;
+  translated: number;
+}
+
+interface PaperTab extends PaperTabBase {
+  originalDoc: PDFDocumentProxy | null;
+  translatedDoc: PDFDocumentProxy | null;
+  translatedPath: string | null;
+  view: View;
+  page: number;
+  scale: number;
+  scroll: TabScroll;
+  paperInfo: PaperInfo | null;
+  analysisError: string | null;
+  loading: boolean;
+  generating: boolean;
+  exporting: boolean;
+  progress: TranslationProgress | null;
+  genError: string | null;
+  genNotice: string | null;
+  error: string | null;
+}
+
+interface TabTasks {
+  original?: ReturnType<typeof loadPdfFromBase64>;
+  translated?: ReturnType<typeof loadPdfFromBase64>;
+}
+
+interface SkippedFile {
+  path: string;
+  message: string;
+}
+
+type LoadResult =
+  | { status: "loaded" }
+  | { status: "cancelled" }
+  | { status: "failed"; error: string };
 
 function loadRecent(): string[] {
   try {
@@ -44,10 +100,51 @@ function baseName(path: string): string {
   return parts[parts.length - 1] || path;
 }
 
+function isPdfPath(path: string): boolean {
+  return /\.pdf$/i.test(path.trim());
+}
+
+function skippedSummary(skipped: SkippedFile[]): string {
+  const details = skipped
+    .map((item) => `${baseName(item.path)}（${item.message}）`)
+    .join("、");
+  return `${skipped.length} 个文件无法打开：${details}`;
+}
+
 function errorMessage(error: unknown): string {
   if (typeof error === "string") return error;
   if (error instanceof Error) return error.message;
   return String(error);
+}
+
+function nextSequence(map: Map<string, number>, id: string): number {
+  const next = (map.get(id) ?? 0) + 1;
+  map.set(id, next);
+  return next;
+}
+
+function createPaperTab(id: string, path: string): PaperTab {
+  return {
+    id,
+    path,
+    fileName: baseName(path),
+    originalDoc: null,
+    translatedDoc: null,
+    translatedPath: null,
+    view: "original",
+    page: 1,
+    scale: 1,
+    scroll: { original: 0, translated: 0 },
+    paperInfo: null,
+    analysisError: null,
+    loading: true,
+    generating: false,
+    exporting: false,
+    progress: null,
+    genError: null,
+    genNotice: null,
+    error: null,
+  };
 }
 
 function scrollPaneTo(container: HTMLDivElement, top: number) {
@@ -57,26 +154,28 @@ function scrollPaneTo(container: HTMLDivElement, top: number) {
   container.style.scrollBehavior = previous;
 }
 
+function scheduleFrame(callback: () => void): () => void {
+  if (typeof requestAnimationFrame === "function") {
+    const id = requestAnimationFrame(() => callback());
+    return () => cancelAnimationFrame(id);
+  }
+  const id = window.setTimeout(callback, 16);
+  return () => window.clearTimeout(id);
+}
+
 export default function App() {
-  const [originalDoc, setOriginalDoc] = useState<PDFDocumentProxy | null>(null);
-  const [translatedDoc, setTranslatedDoc] = useState<PDFDocumentProxy | null>(null);
-  const [translatedPath, setTranslatedPath] = useState<string | null>(null);
-  const [view, setView] = useState<View>("original");
-  const [filePath, setFilePath] = useState<string | null>(null);
-  const [page, setPage] = useState(1);
-  const [scale, setScale] = useState(1);
-  const [error, setError] = useState<string | null>(null);
-  const [loading, setLoading] = useState(false);
+  const [tabState, setTabState] = useState<PaperTabState<PaperTab>>({
+    tabs: [],
+    activeId: null,
+  });
+  const tabStateRef = useRef(tabState);
+  tabStateRef.current = tabState;
+
+  const [openError, setOpenError] = useState<string | null>(null);
+  const [dropWarning, setDropWarning] = useState<string | null>(null);
   const [recent, setRecent] = useState<string[]>(loadRecent);
   const [dragActive, setDragActive] = useState(false);
-  const [paperInfo, setPaperInfo] = useState<PaperInfo | null>(null);
-  const [analysisError, setAnalysisError] = useState<string | null>(null);
   const [settingsOpen, setSettingsOpen] = useState(false);
-  const [generating, setGenerating] = useState(false);
-  const [exporting, setExporting] = useState(false);
-  const [progress, setProgress] = useState<TranslationProgress | null>(null);
-  const [genError, setGenError] = useState<string | null>(null);
-  const [genNotice, setGenNotice] = useState<string | null>(null);
   const [syncScroll, setSyncScroll] = useState(false);
 
   const originalScrollRef = useRef<HTMLDivElement>(null);
@@ -84,10 +183,453 @@ export default function App() {
   const originalPageRefs = useRef<Map<number, HTMLDivElement>>(new Map());
   const translatedPageRefs = useRef<Map<number, HTMLDivElement>>(new Map());
   const syncLock = useRef(false);
-  const originalTaskRef = useRef<ReturnType<typeof loadPdfFromBase64> | null>(null);
-  const translatedTaskRef = useRef<ReturnType<typeof loadPdfFromBase64> | null>(null);
-  const analysisSeq = useRef(0);
+  const restoreLockRef = useRef(false);
+  const tabSeqRef = useRef<Map<string, number>>(new Map());
+  const tabTasksRef = useRef<Map<string, TabTasks>>(new Map());
+  const tabIdRef = useRef(0);
 
+  const commitTabState = useCallback((next: PaperTabState<PaperTab>) => {
+    tabStateRef.current = next;
+    setTabState(next);
+  }, []);
+
+  const isTabOpen = useCallback(
+    (id: string) => tabStateRef.current.tabs.some((tab) => tab.id === id),
+    [],
+  );
+
+  const updateTabById = useCallback(
+    (id: string, updater: (tab: PaperTab) => PaperTab) => {
+      const state = tabStateRef.current;
+      const existing = state.tabs.find((tab) => tab.id === id);
+      if (!existing) return;
+      const updated = updater(existing);
+      if (updated === existing) return;
+      const next = updateTab(state, id, () => updated);
+      tabStateRef.current = next;
+      setTabState(next);
+    },
+    [],
+  );
+
+  const updateActiveTab = useCallback(
+    (updater: (tab: PaperTab) => PaperTab) => {
+      const state = tabStateRef.current;
+      if (state.activeId) updateTabById(state.activeId, updater);
+    },
+    [updateTabById],
+  );
+
+  const captureActiveScroll = useCallback(
+    (state: PaperTabState<PaperTab>): PaperTabState<PaperTab> => {
+      if (!state.activeId) return state;
+      const active = state.tabs.find((tab) => tab.id === state.activeId);
+      if (!active) return state;
+      const nextScroll: TabScroll = { ...active.scroll };
+      if (originalScrollRef.current) nextScroll.original = originalScrollRef.current.scrollTop;
+      if (translatedScrollRef.current) {
+        nextScroll.translated = translatedScrollRef.current.scrollTop;
+      }
+      if (
+        nextScroll.original === active.scroll.original &&
+        nextScroll.translated === active.scroll.translated
+      ) {
+        return state;
+      }
+      return updateTab(state, active.id, (tab) => ({ ...tab, scroll: nextScroll }));
+    },
+    [],
+  );
+
+  const destroyTabTasks = useCallback((id: string) => {
+    const tasks = tabTasksRef.current.get(id);
+    if (!tasks) return;
+    tasks.original?.destroy().catch(() => {});
+    tasks.translated?.destroy().catch(() => {});
+    tabTasksRef.current.delete(id);
+  }, []);
+
+  const nextTabId = useCallback(() => {
+    tabIdRef.current += 1;
+    return `tab-${tabIdRef.current}`;
+  }, []);
+
+  const updateRecent = useCallback((updater: (prev: string[]) => string[]) => {
+    setRecent((prev) => {
+      const next = updater(prev);
+      try {
+        localStorage.setItem(RECENT_KEY, JSON.stringify(next));
+      } catch {
+        /* storage unavailable; keep in-memory only */
+      }
+      return next;
+    });
+  }, []);
+
+  const addRecent = useCallback(
+    (path: string) => {
+      updateRecent((prev) => [path, ...prev.filter((item) => item !== path)].slice(0, 10));
+    },
+    [updateRecent],
+  );
+
+  const refreshSyncSetting = useCallback(() => {
+    getSettings()
+      .then((loaded) => setSyncScroll(loaded.sync_scroll))
+      .catch(() => {});
+  }, []);
+
+  useEffect(() => {
+    refreshSyncSetting();
+  }, [refreshSyncSetting]);
+
+  const scrollAllToTop = useCallback(() => {
+    const apply = () => {
+      for (const ref of [originalScrollRef, translatedScrollRef]) {
+        if (ref.current) scrollPaneTo(ref.current, 0);
+      }
+    };
+    apply();
+    scheduleFrame(apply);
+  }, []);
+
+  const loadTab = useCallback(
+    async (tabId: string, path: string): Promise<LoadResult> => {
+      const seq = nextSequence(tabSeqRef.current, tabId);
+      const isCurrent = () => tabSeqRef.current.get(tabId) === seq && isTabOpen(tabId);
+      updateTabById(tabId, (tab) => ({ ...tab, loading: true, error: null }));
+      let task: ReturnType<typeof loadPdfFromBase64> | null = null;
+      try {
+        const base64 = await invoke<string>("read_pdf", { path });
+        if (!isCurrent()) return { status: "cancelled" };
+        task = loadPdfFromBase64(base64);
+        const existing = tabTasksRef.current.get(tabId) ?? {};
+        existing.original?.destroy().catch(() => {});
+        tabTasksRef.current.set(tabId, { ...existing, original: task });
+        const loaded = await task.promise;
+        if (!isCurrent()) {
+          task.destroy().catch(() => {});
+          return { status: "cancelled" };
+        }
+        updateTabById(tabId, (tab) => ({ ...tab, originalDoc: loaded, loading: false }));
+        addRecent(path);
+        openPaper(path)
+          .then((info) => {
+            if (isCurrent()) {
+              updateTabById(tabId, (tab) => ({ ...tab, paperInfo: info }));
+            }
+          })
+          .catch((e) => {
+            if (isCurrent()) {
+              updateTabById(tabId, (tab) => ({
+                ...tab,
+                analysisError: errorMessage(e),
+              }));
+            }
+          });
+        translationStatus(path)
+          .then(async (status) => {
+            if (!isCurrent()) return;
+            if (status.needs_rebuild) {
+              updateTabById(tabId, (tab) => ({
+                ...tab,
+                genNotice: "检测到旧版译文，请点击“生成译文”重新排版",
+              }));
+              return;
+            }
+            if (!status.cached || !status.translated_path) return;
+            const translatedPath = status.translated_path;
+            const translated = await invoke<string>("read_pdf", { path: translatedPath });
+            if (!isCurrent()) return;
+            const translatedTask = loadPdfFromBase64(translated);
+            const tasks = tabTasksRef.current.get(tabId) ?? {};
+            tasks.translated?.destroy().catch(() => {});
+            tabTasksRef.current.set(tabId, { ...tasks, translated: translatedTask });
+            const loadedTranslated = await translatedTask.promise;
+            if (!isCurrent()) {
+              translatedTask.destroy().catch(() => {});
+              return;
+            }
+            updateTabById(tabId, (tab) => ({
+              ...tab,
+              translatedDoc: loadedTranslated,
+              translatedPath,
+              genNotice: "已找到本地译文，可切换到“译文”查看",
+            }));
+          })
+          .catch((e) => {
+            if (isCurrent()) {
+              updateTabById(tabId, (tab) => ({ ...tab, genError: errorMessage(e) }));
+            }
+          });
+        return { status: "loaded" };
+      } catch (e) {
+        task?.destroy().catch(() => {});
+        if (!isCurrent()) return { status: "cancelled" };
+        const message = errorMessage(e);
+        updateTabById(tabId, (tab) => ({ ...tab, loading: false, error: message }));
+        return { status: "failed", error: message };
+      }
+    },
+    [addRecent, isTabOpen, updateTabById],
+  );
+
+  const openPaths = useCallback(
+    async (rawPaths: string[]): Promise<SkippedFile[]> => {
+      const skippedEntries: Array<{ order: number; path: string; message: string }> = [];
+      const targets: Array<{ tabId: string }> = [];
+      const pending: Array<{ tabId: string; path: string; order: number }> = [];
+      const originalActive = tabStateRef.current.activeId;
+      let state = captureActiveScroll(tabStateRef.current);
+
+      rawPaths.forEach((rawPath, order) => {
+        const path = typeof rawPath === "string" ? rawPath.trim() : "";
+        if (!path) return;
+        const existing = findTabByPath(state, path);
+        if (existing) {
+          state = activateTab(state, existing.id);
+          targets.push({ tabId: existing.id });
+          return;
+        }
+        if (!isPdfPath(path)) {
+          skippedEntries.push({ order, path, message: "不是 PDF 文件" });
+          return;
+        }
+        const tabId = nextTabId();
+        const result = addOrActivateTab(state, createPaperTab(tabId, path));
+        state = result.state;
+        targets.push({ tabId });
+        pending.push({ tabId, path, order });
+      });
+      commitTabState(state);
+
+      if (pending.length > 0) {
+        const results = await Promise.all(
+          pending.map((item) =>
+            loadTab(item.tabId, item.path).then((result) => ({ ...result, ...item })),
+          ),
+        );
+        const failedIds = new Set<string>();
+        for (const result of results) {
+          if (result.status === "failed") {
+            failedIds.add(result.tabId);
+            skippedEntries.push({
+              order: result.order,
+              path: result.path,
+              message: result.error,
+            });
+          }
+        }
+        if (failedIds.size > 0) {
+          let currentState = captureActiveScroll(tabStateRef.current);
+          const activeWasFailed =
+            currentState.activeId !== null && failedIds.has(currentState.activeId);
+          for (const id of failedIds) {
+            if (currentState.tabs.some((tab) => tab.id === id)) {
+              currentState = closeTab(currentState, id);
+            }
+          }
+          if (activeWasFailed) {
+            const lastRemainingTarget = [...targets]
+              .reverse()
+              .find((target) => currentState.tabs.some((tab) => tab.id === target.tabId));
+            const fallbackId =
+              lastRemainingTarget?.tabId ??
+              (originalActive &&
+              currentState.tabs.some((tab) => tab.id === originalActive)
+                ? originalActive
+                : null);
+            if (fallbackId) currentState = activateTab(currentState, fallbackId);
+          }
+          for (const id of failedIds) {
+            nextSequence(tabSeqRef.current, id);
+            destroyTabTasks(id);
+          }
+          commitTabState(currentState);
+        }
+      }
+
+      skippedEntries.sort((a, b) => a.order - b.order);
+      return skippedEntries.map(({ path, message }) => ({ path, message }));
+    },
+    [captureActiveScroll, commitTabState, destroyTabTasks, loadTab, nextTabId],
+  );
+
+  const openDialog = useCallback(async () => {
+    setOpenError(null);
+    setDropWarning(null);
+    try {
+      const paths = await pickPdfs();
+      if (paths.length === 0) return;
+      const skipped = await openPaths(paths);
+      if (skipped.length > 0) setOpenError(skippedSummary(skipped));
+    } catch (e) {
+      setOpenError(errorMessage(e));
+    }
+  }, [openPaths]);
+
+  const openRecent = useCallback(
+    async (path: string) => {
+      setOpenError(null);
+      const skipped = await openPaths([path]);
+      if (skipped.length > 0) setOpenError(skippedSummary(skipped));
+    },
+    [openPaths],
+  );
+
+  const removeRecent = useCallback(
+    (path: string) => {
+      updateRecent((prev) => prev.filter((item) => item !== path));
+    },
+    [updateRecent],
+  );
+
+  const selectTab = useCallback(
+    (id: string) => {
+      const state = tabStateRef.current;
+      if (state.activeId === id) return;
+      if (!state.tabs.some((tab) => tab.id === id)) return;
+      const saved = captureActiveScroll(state);
+      const next = activateTab(saved, id);
+      commitTabState(next);
+    },
+    [captureActiveScroll, commitTabState],
+  );
+
+  const closeTabById = useCallback(
+    (id: string) => {
+      const state = tabStateRef.current;
+      const target = state.tabs.find((tab) => tab.id === id);
+      if (!target) return;
+      if (target.generating) return;
+      const saved = captureActiveScroll(state);
+      const next = closeTab(saved, id);
+      nextSequence(tabSeqRef.current, id);
+      destroyTabTasks(id);
+      commitTabState(next);
+    },
+    [captureActiveScroll, commitTabState, destroyTabTasks],
+  );
+
+  useEffect(() => {
+    let unlisten: (() => void) | undefined;
+    let disposed = false;
+    getCurrentWebview()
+      .onDragDropEvent((event) => {
+        const payload = event.payload;
+        if (payload.type === "enter" || payload.type === "over") {
+          setDragActive(true);
+        } else if (payload.type === "leave") {
+          setDragActive(false);
+        } else if (payload.type === "drop") {
+          setDragActive(false);
+          const paths = payload.paths;
+          if (paths.length === 0) return;
+          setOpenError(null);
+          setDropWarning(null);
+          void openPaths(paths)
+            .then((skipped) => {
+              if (skipped.length === 0) return;
+              const summary = skippedSummary(skipped);
+              if (tabStateRef.current.tabs.length === 0) setOpenError(summary);
+              else setDropWarning(summary);
+            })
+            .catch((e) => setOpenError(errorMessage(e)));
+        }
+      })
+      .then((fn) => {
+        if (disposed) fn();
+        else unlisten = fn;
+      })
+      .catch(() => {});
+    return () => {
+      disposed = true;
+      unlisten?.();
+    };
+  }, [openPaths]);
+
+  useEffect(() => {
+    let unlisten: (() => void) | undefined;
+    let disposed = false;
+    listen<TranslationProgress>("translation-progress", (event) => {
+      const state = tabStateRef.current;
+      const generatingTabs = state.tabs.filter((tab) => tab.generating);
+      if (generatingTabs.length === 0) return;
+      const target =
+        generatingTabs.find((tab) => tab.id === state.activeId) ?? generatingTabs[0];
+      updateTabById(target.id, (tab) => ({ ...tab, progress: event.payload }));
+    })
+      .then((fn) => {
+        if (disposed) fn();
+        else unlisten = fn;
+      })
+      .catch(() => {});
+    return () => {
+      disposed = true;
+      unlisten?.();
+    };
+  }, [updateTabById]);
+
+  useEffect(() => {
+    return () => {
+      for (const tasks of tabTasksRef.current.values()) {
+        tasks.original?.destroy().catch(() => {});
+        tasks.translated?.destroy().catch(() => {});
+      }
+      tabTasksRef.current.clear();
+    };
+  }, []);
+
+  useEffect(() => {
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (!(event.ctrlKey || event.metaKey) || event.altKey) return;
+      if (event.key.toLowerCase() !== "w") return;
+      const state = tabStateRef.current;
+      const active = state.tabs.find((tab) => tab.id === state.activeId);
+      if (!active) return;
+      event.preventDefault();
+      if (active.generating) return;
+      closeTabById(active.id);
+    };
+    window.addEventListener("keydown", handleKeyDown);
+    return () => window.removeEventListener("keydown", handleKeyDown);
+  }, [closeTabById]);
+
+  const tabs = tabState.tabs;
+  const activeId = tabState.activeId;
+  const activeTab = tabs.find((tab) => tab.id === activeId) ?? null;
+
+  useLayoutEffect(() => {
+    if (!activeId) return;
+    restoreLockRef.current = true;
+    const apply = () => {
+      const tab = tabStateRef.current.tabs.find((item) => item.id === activeId);
+      if (!tab) return;
+      if (originalScrollRef.current) {
+        scrollPaneTo(originalScrollRef.current, tab.scroll.original);
+      }
+      if (translatedScrollRef.current) {
+        scrollPaneTo(translatedScrollRef.current, tab.scroll.translated);
+      }
+    };
+    apply();
+    const cancelFrame = scheduleFrame(apply);
+    const timer = window.setTimeout(() => {
+      apply();
+      restoreLockRef.current = false;
+    }, RESTORE_LOCK_MS);
+    return () => {
+      cancelFrame();
+      window.clearTimeout(timer);
+      restoreLockRef.current = false;
+    };
+  }, [activeId]);
+
+  const originalDoc = activeTab?.originalDoc ?? null;
+  const translatedDoc = activeTab?.translatedDoc ?? null;
+  const view = activeTab?.view ?? "original";
+  const scale = activeTab?.scale ?? 1;
+  const page = activeTab?.page ?? 1;
   const originalPageCount = originalDoc?.numPages ?? 0;
   const translatedPageCount = translatedDoc?.numPages ?? 0;
   const singlePane: Pane =
@@ -111,18 +653,6 @@ export default function App() {
     },
   };
 
-  const updateRecent = useCallback((updater: (prev: string[]) => string[]) => {
-    setRecent((prev) => {
-      const next = updater(prev);
-      try {
-        localStorage.setItem(RECENT_KEY, JSON.stringify(next));
-      } catch {
-        /* storage unavailable; keep in-memory only */
-      }
-      return next;
-    });
-  }, []);
-
   const registerOriginalRef = useCallback((pageNumber: number, el: HTMLDivElement | null) => {
     if (el) originalPageRefs.current.set(pageNumber, el);
     else originalPageRefs.current.delete(pageNumber);
@@ -133,14 +663,6 @@ export default function App() {
     else translatedPageRefs.current.delete(pageNumber);
   }, []);
 
-  const scrollAllToTop = useCallback(() => {
-    requestAnimationFrame(() => {
-      for (const ref of [originalScrollRef, translatedScrollRef]) {
-        if (ref.current) ref.current.scrollTop = 0;
-      }
-    });
-  }, []);
-
   const withSyncLock = (action: () => void, duration = SYNC_GUARD_MS) => {
     syncLock.current = true;
     action();
@@ -148,151 +670,6 @@ export default function App() {
       syncLock.current = false;
     }, duration);
   };
-
-  const refreshSyncSetting = useCallback(() => {
-    getSettings()
-      .then((loaded) => setSyncScroll(loaded.sync_scroll))
-      .catch(() => {});
-  }, []);
-
-  useEffect(() => {
-    refreshSyncSetting();
-  }, [refreshSyncSetting]);
-
-  const loadFromPath = useCallback(
-    async (path: string) => {
-      const seq = ++analysisSeq.current;
-      setLoading(true);
-      setError(null);
-      setPaperInfo(null);
-      setAnalysisError(null);
-      setGenError(null);
-      setGenNotice(null);
-      setProgress(null);
-      try {
-        const base64 = await invoke<string>("read_pdf", { path });
-        const task = loadPdfFromBase64(base64);
-        const loaded = await task.promise;
-        originalTaskRef.current?.destroy().catch(() => {});
-        translatedTaskRef.current?.destroy().catch(() => {});
-        originalTaskRef.current = task;
-        translatedTaskRef.current = null;
-        setOriginalDoc(loaded);
-        setTranslatedDoc(null);
-        setTranslatedPath(null);
-        setView("original");
-        setFilePath(path);
-        setPage(1);
-        updateRecent((prev) => [path, ...prev.filter((item) => item !== path)].slice(0, 10));
-        scrollAllToTop();
-        openPaper(path)
-          .then((info) => {
-            if (analysisSeq.current === seq) setPaperInfo(info);
-          })
-          .catch((e) => {
-            if (analysisSeq.current === seq) setAnalysisError(errorMessage(e));
-          });
-        translationStatus(path)
-          .then(async (status) => {
-            if (analysisSeq.current !== seq) return;
-            if (status.needs_rebuild) {
-              setGenNotice("检测到旧版译文，请点击“生成译文”重新排版");
-              return;
-            }
-            if (!status.cached || !status.translated_path) return;
-            const translated = await invoke<string>("read_pdf", {
-              path: status.translated_path,
-            });
-            const task = loadPdfFromBase64(translated);
-            const loaded = await task.promise;
-            if (analysisSeq.current !== seq) {
-              task.destroy().catch(() => {});
-              return;
-            }
-            translatedTaskRef.current?.destroy().catch(() => {});
-            translatedTaskRef.current = task;
-            setTranslatedDoc(loaded);
-            setTranslatedPath(status.translated_path);
-            setGenNotice("已找到本地译文，可切换到“译文”查看");
-          })
-          .catch((e) => {
-            if (analysisSeq.current === seq) setGenError(errorMessage(e));
-          });
-      } catch (e) {
-        setError(errorMessage(e));
-      } finally {
-        setLoading(false);
-      }
-    },
-    [updateRecent, scrollAllToTop],
-  );
-
-  const openDialog = useCallback(async () => {
-    try {
-      const path = await invoke<string | null>("pick_pdf");
-      if (path) await loadFromPath(path);
-    } catch (e) {
-      setError(errorMessage(e));
-    }
-  }, [loadFromPath]);
-
-  const removeRecent = useCallback(
-    (path: string) => {
-      updateRecent((prev) => prev.filter((item) => item !== path));
-    },
-    [updateRecent],
-  );
-
-  useEffect(() => {
-    let unlisten: (() => void) | undefined;
-    let disposed = false;
-    getCurrentWebview()
-      .onDragDropEvent((event) => {
-        const payload = event.payload;
-        if (payload.type === "enter" || payload.type === "over") {
-          setDragActive(true);
-        } else if (payload.type === "leave") {
-          setDragActive(false);
-        } else if (payload.type === "drop") {
-          setDragActive(false);
-          const path = payload.paths[0];
-          if (path) void loadFromPath(path);
-        }
-      })
-      .then((fn) => {
-        if (disposed) fn();
-        else unlisten = fn;
-      })
-      .catch(() => {});
-    return () => {
-      disposed = true;
-      unlisten?.();
-    };
-  }, [loadFromPath]);
-
-  useEffect(() => {
-    let unlisten: (() => void) | undefined;
-    let disposed = false;
-    listen<TranslationProgress>("translation-progress", (event) => {
-      setProgress(event.payload);
-    })
-      .then((fn) => {
-        if (disposed) fn();
-        else unlisten = fn;
-      })
-      .catch(() => {});
-    return () => {
-      disposed = true;
-      unlisten?.();
-    };
-  }, []);
-
-  useEffect(() => {
-    return () => {
-      originalTaskRef.current?.destroy().catch(() => {});
-      translatedTaskRef.current?.destroy().catch(() => {});
-    };
-  }, []);
 
   const pageSlotsFor = (pane: Pane): PageSlot[] => {
     const { scroll, refs, pages } = panes[pane];
@@ -312,14 +689,20 @@ export default function App() {
   };
 
   const onPaneScroll = (pane: Pane) => {
+    if (restoreLockRef.current) return;
     const container = panes[pane].scroll.current;
     if (!container) return;
     const slots = pageSlotsFor(pane);
     if (slots.length === 0) return;
     const position = pageAtOffset(slots, container.scrollTop, SCROLL_LINE);
     if (syncLock.current) return;
-    setPage(position.page);
-    if (view !== "compare" || !syncScroll) return;
+    const state = tabStateRef.current;
+    const active = state.tabs.find((tab) => tab.id === state.activeId);
+    if (!active) return;
+    if (active.page !== position.page) {
+      updateTabById(active.id, (tab) => ({ ...tab, page: position.page }));
+    }
+    if (active.view !== "compare" || !syncScroll) return;
     const other: Pane = pane === "original" ? "translated" : "original";
     const otherContainer = panes[other].scroll.current;
     const otherSlots = pageSlotsFor(other);
@@ -331,8 +714,13 @@ export default function App() {
 
   const goToPage = (target: number) => {
     const clamped = Math.min(Math.max(1, Math.trunc(target)), numPages || 1);
-    setPage(clamped);
-    if (view === "compare") {
+    const state = tabStateRef.current;
+    const active = state.tabs.find((tab) => tab.id === state.activeId);
+    if (!active) return;
+    if (active.page !== clamped) {
+      updateTabById(active.id, (tab) => ({ ...tab, page: clamped }));
+    }
+    if (active.view === "compare") {
       withSyncLock(() => {
         originalPageRefs.current
           .get(clamped)
@@ -343,165 +731,214 @@ export default function App() {
       }, SYNC_JUMP_GUARD_MS);
       return;
     }
-    const refs = singlePane === "translated" ? translatedPageRefs : originalPageRefs;
+    const pane: Pane =
+      active.view === "translated" && active.translatedDoc ? "translated" : "original";
+    const refs = pane === "translated" ? translatedPageRefs : originalPageRefs;
     refs.current.get(clamped)?.scrollIntoView({ block: "start", behavior: "smooth" });
   };
 
-  const zoomIn = () => setScale((s) => Math.min(MAX_SCALE, +(s + SCALE_STEP).toFixed(2)));
-  const zoomOut = () => setScale((s) => Math.max(MIN_SCALE, +(s - SCALE_STEP).toFixed(2)));
+  const zoomIn = () =>
+    updateActiveTab((tab) => {
+      const next = Math.min(MAX_SCALE, +(tab.scale + SCALE_STEP).toFixed(2));
+      return next === tab.scale ? tab : { ...tab, scale: next };
+    });
+
+  const zoomOut = () =>
+    updateActiveTab((tab) => {
+      const next = Math.max(MIN_SCALE, +(tab.scale - SCALE_STEP).toFixed(2));
+      return next === tab.scale ? tab : { ...tab, scale: next };
+    });
 
   const switchView = useCallback(
     (next: View) => {
-      if ((next === "translated" || next === "compare") && !translatedDoc) return;
-      setView(next);
-      setPage(1);
+      const state = tabStateRef.current;
+      const active = state.tabs.find((tab) => tab.id === state.activeId);
+      if (!active) return;
+      if ((next === "translated" || next === "compare") && !active.translatedDoc) return;
+      updateTabById(active.id, (tab) => ({
+        ...tab,
+        view: next,
+        page: 1,
+        scroll: { original: 0, translated: 0 },
+      }));
       scrollAllToTop();
     },
-    [translatedDoc, scrollAllToTop],
+    [scrollAllToTop, updateTabById],
   );
 
   const generateTranslated = useCallback(async () => {
-    if (!filePath || generating) return;
-    setGenerating(true);
-    setGenError(null);
-    setGenNotice(null);
-    setProgress({ done: 0, total: 0, message: "正在准备…" });
+    const state = tabStateRef.current;
+    const active = state.tabs.find((tab) => tab.id === state.activeId);
+    if (!active || active.generating) return;
+    const tabId = active.id;
+    const path = active.path;
+    const sourceLanguage = active.paperInfo?.source_language;
+    updateTabById(tabId, (tab) => ({
+      ...tab,
+      generating: true,
+      genError: null,
+      genNotice: null,
+      progress: { done: 0, total: 0, message: "正在准备…" },
+    }));
     try {
-      const result = await generateTranslation(filePath, paperInfo?.source_language);
+      const result = await generateTranslation(path, sourceLanguage);
+      if (!isTabOpen(tabId)) return;
       if (!result.complete || !result.translated_path) {
-        setGenError(
-          result.failures.length > 0
-            ? `有 ${result.failures.length} 段翻译失败，可再次点击“生成译文”重试（已完成段落不会重复请求）`
-            : "译文生成未完成",
-        );
+        updateTabById(tabId, (tab) => ({
+          ...tab,
+          genError:
+            result.failures.length > 0
+              ? `有 ${result.failures.length} 段翻译失败，可再次点击“生成译文”重试（已完成段落不会重复请求）`
+              : "译文生成未完成",
+        }));
         return;
       }
       const base64 = await invoke<string>("read_pdf", { path: result.translated_path });
+      if (!isTabOpen(tabId)) return;
       const task = loadPdfFromBase64(base64);
+      const existing = tabTasksRef.current.get(tabId) ?? {};
+      existing.translated?.destroy().catch(() => {});
+      tabTasksRef.current.set(tabId, { ...existing, translated: task });
       const loaded = await task.promise;
-      translatedTaskRef.current?.destroy().catch(() => {});
-      translatedTaskRef.current = task;
-      setTranslatedDoc(loaded);
-      setTranslatedPath(result.translated_path);
-      setView("translated");
-      setPage(1);
-      setGenNotice(
-        result.clipped_blocks > 0
-          ? `译文已生成 · ${result.clipped_blocks} 段因空间不足被裁切`
-          : result.cached_blocks === result.total_blocks && result.total_blocks > 0
-            ? "已载入本地缓存的译文"
-            : `译文已生成 · 共 ${result.translated_blocks} 段`,
-      );
-      scrollAllToTop();
+      if (!isTabOpen(tabId)) {
+        task.destroy().catch(() => {});
+        return;
+      }
+      updateTabById(tabId, (tab) => ({
+        ...tab,
+        translatedDoc: loaded,
+        translatedPath: result.translated_path,
+        view: "translated",
+        page: 1,
+        scroll: { original: 0, translated: 0 },
+        genNotice:
+          result.clipped_blocks > 0
+            ? `译文已生成 · ${result.clipped_blocks} 段因空间不足被裁切`
+            : result.cached_blocks === result.total_blocks && result.total_blocks > 0
+              ? "已载入本地缓存的译文"
+              : `译文已生成 · 共 ${result.translated_blocks} 段`,
+      }));
+      if (tabStateRef.current.activeId === tabId) scrollAllToTop();
     } catch (e) {
-      setGenError(errorMessage(e));
+      if (isTabOpen(tabId)) {
+        updateTabById(tabId, (tab) => ({ ...tab, genError: errorMessage(e) }));
+      }
     } finally {
-      setGenerating(false);
-      setProgress(null);
+      if (isTabOpen(tabId)) {
+        updateTabById(tabId, (tab) => ({ ...tab, generating: false, progress: null }));
+      }
     }
-  }, [filePath, generating, paperInfo, scrollAllToTop]);
+  }, [isTabOpen, scrollAllToTop, updateTabById]);
 
   const exportTranslated = useCallback(async () => {
-    if (!filePath || !translatedPath || exporting) return;
-    setExporting(true);
-    setGenError(null);
-    setGenNotice(null);
+    const state = tabStateRef.current;
+    const active = state.tabs.find((tab) => tab.id === state.activeId);
+    if (!active || !active.translatedPath || active.exporting) return;
+    const tabId = active.id;
+    const path = active.path;
+    const translatedPath = active.translatedPath;
+    updateTabById(tabId, (tab) => ({
+      ...tab,
+      exporting: true,
+      genError: null,
+      genNotice: null,
+    }));
     try {
       const saved = await invoke<string | null>("export_translated_paper", {
-        path: filePath,
+        path,
         translatedPath,
       });
-      if (saved) setGenNotice(`译文已导出到 ${saved}`);
+      if (saved && isTabOpen(tabId)) {
+        updateTabById(tabId, (tab) => ({ ...tab, genNotice: `译文已导出到 ${saved}` }));
+      }
     } catch (e) {
-      setGenError(errorMessage(e));
+      if (isTabOpen(tabId)) {
+        updateTabById(tabId, (tab) => ({ ...tab, genError: errorMessage(e) }));
+      }
     } finally {
-      setExporting(false);
+      if (isTabOpen(tabId)) {
+        updateTabById(tabId, (tab) => ({ ...tab, exporting: false }));
+      }
     }
-  }, [filePath, translatedPath, exporting]);
-
-  const closeDocument = useCallback(() => {
-    analysisSeq.current += 1;
-    originalTaskRef.current?.destroy().catch(() => {});
-    translatedTaskRef.current?.destroy().catch(() => {});
-    originalTaskRef.current = null;
-    translatedTaskRef.current = null;
-    setOriginalDoc(null);
-    setTranslatedDoc(null);
-    setTranslatedPath(null);
-    setView("original");
-    setFilePath(null);
-    setPage(1);
-    setPaperInfo(null);
-    setAnalysisError(null);
-    setGenError(null);
-    setGenNotice(null);
-    setProgress(null);
-  }, []);
-
-  const title = filePath ? baseName(filePath) : "WaveReader";
+  }, [isTabOpen, updateTabById]);
 
   const paperStatus = (() => {
-    if (!originalDoc) return null;
-    if (analysisError) {
+    if (!activeTab?.originalDoc) return null;
+    if (activeTab.analysisError) {
       return (
-        <span className="paper-badge error" title={analysisError}>
+        <span className="paper-badge error" title={activeTab.analysisError}>
           文本分析失败
         </span>
       );
     }
-    if (!paperInfo) {
+    if (!activeTab.paperInfo) {
       return <span className="paper-badge pending">文本分析中…</span>;
     }
-    if (!paperInfo.text_extractable) {
+    if (!activeTab.paperInfo.text_extractable) {
       return <span className="paper-badge scanned">扫描件 · 无法翻译</span>;
     }
     return (
       <span className="paper-badge ok">
-        可翻译 · {languageName(paperInfo.source_language)} · {totalTextBlocks(paperInfo)} 段
+        可翻译 · {languageName(activeTab.paperInfo.source_language)} ·{" "}
+        {totalTextBlocks(activeTab.paperInfo)} 段
       </span>
     );
   })();
 
+  const generateDisabled =
+    !activeTab || activeTab.generating || !activeTab.paperInfo?.text_extractable;
+
   return (
     <div className="app">
+      {tabs.length > 0 && (
+        <PaperTabs
+          tabs={tabs.map((tab) => ({
+            id: tab.id,
+            fileName: tab.fileName,
+            path: tab.path,
+            generating: tab.generating,
+          }))}
+          activeId={activeId}
+          onSelect={selectTab}
+          onClose={closeTabById}
+          onAdd={() => void openDialog()}
+        />
+      )}
       <header className="toolbar">
-        <button className="btn primary" onClick={openDialog}>
+        <button className="btn primary" onClick={() => void openDialog()}>
           打开 PDF
         </button>
         <button className="btn" onClick={() => setSettingsOpen(true)}>
           设置
         </button>
-        {originalDoc && (
+        {activeTab?.originalDoc && (
           <button
             className="btn primary"
-            onClick={generateTranslated}
-            disabled={generating || !paperInfo?.text_extractable}
+            onClick={() => void generateTranslated()}
+            disabled={generateDisabled}
             title={
-              paperInfo && !paperInfo.text_extractable
+              activeTab.paperInfo && !activeTab.paperInfo.text_extractable
                 ? "该论文没有可提取的文本"
                 : undefined
             }
           >
-            {generating ? "生成中…" : "生成译文"}
+            {activeTab.generating ? "生成中…" : "生成译文"}
           </button>
         )}
-        {translatedDoc && translatedPath && (
+        {activeTab?.translatedDoc && activeTab.translatedPath && (
           <button
             className="btn"
-            onClick={exportTranslated}
-            disabled={exporting}
+            onClick={() => void exportTranslated()}
+            disabled={activeTab.exporting}
             title="将译文另存为 PDF"
           >
-            {exporting ? "导出中…" : "导出译文"}
+            {activeTab.exporting ? "导出中…" : "导出译文"}
           </button>
         )}
-        <span className="file-name" title={filePath ?? undefined}>
-          {title}
-        </span>
 
         {paperStatus}
 
-        {translatedDoc && (
+        {activeTab?.translatedDoc && (
           <div className="view-toggle">
             <button
               className={"btn" + (view === "original" ? " active" : "")}
@@ -529,7 +966,7 @@ export default function App() {
           </div>
         )}
 
-        {activeDoc && (
+        {activeDoc && activeTab && (
           <div className="nav">
             <button className="btn" onClick={() => goToPage(page - 1)} disabled={page <= 1}>
               上一页
@@ -552,62 +989,105 @@ export default function App() {
               下一页
             </button>
             <span className="divider" />
-            <button className="btn" onClick={zoomOut} disabled={scale <= MIN_SCALE} aria-label="缩小">
+            <button
+              className="btn"
+              onClick={zoomOut}
+              disabled={scale <= MIN_SCALE}
+              aria-label="缩小"
+            >
               −
             </button>
             <span className="zoom-label">{Math.round(scale * 100)}%</span>
-            <button className="btn" onClick={zoomIn} disabled={scale >= MAX_SCALE} aria-label="放大">
+            <button
+              className="btn"
+              onClick={zoomIn}
+              disabled={scale >= MAX_SCALE}
+              aria-label="放大"
+            >
               +
             </button>
             <span className="divider" />
-            <button className="btn" onClick={closeDocument}>
+            <button
+              className="btn"
+              onClick={() => closeTabById(activeTab.id)}
+              disabled={activeTab.generating}
+              title={activeTab.generating ? "生成中…" : undefined}
+            >
               关闭
             </button>
           </div>
         )}
       </header>
 
-      {error && (
+      {openError && (
         <div className="banner error" role="alert">
-          <span>{error}</span>
-          <button className="banner-close" onClick={() => setError(null)} aria-label="关闭">
+          <span>{openError}</span>
+          <button className="banner-close" onClick={() => setOpenError(null)} aria-label="关闭">
             ×
           </button>
         </div>
       )}
-      {loading && <div className="banner info">正在打开…</div>}
-      {generating && (
+      {dropWarning && (
+        <div className="banner warning" role="alert">
+          <span>{dropWarning}</span>
+          <button className="banner-close" onClick={() => setDropWarning(null)} aria-label="关闭">
+            ×
+          </button>
+        </div>
+      )}
+      {activeTab?.error && (
+        <div className="banner error" role="alert">
+          <span>{activeTab.error}</span>
+          <button
+            className="banner-close"
+            onClick={() => updateTabById(activeTab.id, (tab) => ({ ...tab, error: null }))}
+            aria-label="关闭"
+          >
+            ×
+          </button>
+        </div>
+      )}
+      {activeTab?.loading && <div className="banner info">正在打开…</div>}
+      {activeTab?.generating && (
         <div className="banner info">
           <span>
-            {progress && progress.total > 0
-              ? `${progress.message}（${progress.done}/${progress.total}）`
-              : progress?.message ?? "正在生成译文…"}
+            {activeTab.progress && activeTab.progress.total > 0
+              ? `${activeTab.progress.message}（${activeTab.progress.done}/${activeTab.progress.total}）`
+              : activeTab.progress?.message ?? "正在生成译文…"}
           </span>
         </div>
       )}
-      {genNotice && (
+      {activeTab?.genNotice && (
         <div className="banner success">
-          <span>{genNotice}</span>
-          <button className="banner-close" onClick={() => setGenNotice(null)} aria-label="关闭">
+          <span>{activeTab.genNotice}</span>
+          <button
+            className="banner-close"
+            onClick={() => updateTabById(activeTab.id, (tab) => ({ ...tab, genNotice: null }))}
+            aria-label="关闭"
+          >
             ×
           </button>
         </div>
       )}
-      {genError && (
+      {activeTab?.genError && (
         <div className="banner error" role="alert">
-          <span>{genError}</span>
-          <button className="banner-close" onClick={() => setGenError(null)} aria-label="关闭">
+          <span>{activeTab.genError}</span>
+          <button
+            className="banner-close"
+            onClick={() => updateTabById(activeTab.id, (tab) => ({ ...tab, genError: null }))}
+            aria-label="关闭"
+          >
             ×
           </button>
         </div>
       )}
 
       <main className="reader">
-        {!originalDoc ? (
+        {tabs.length === 0 ? (
           <div className={"empty-state" + (dragActive ? " drag" : "")}>
             <h1>WaveReader</h1>
             <p>打开一个文本型 PDF 论文开始阅读</p>
-            <button className="btn primary large" onClick={openDialog}>
+            <button className="btn primary large" onClick={() => void openDialog()}>
               选择 PDF
             </button>
             <p className="hint">或把 PDF 拖进窗口</p>
@@ -618,7 +1098,11 @@ export default function App() {
                 <ul>
                   {recent.map((path) => (
                     <li key={path}>
-                      <button className="recent-item" title={path} onClick={() => loadFromPath(path)}>
+                      <button
+                        className="recent-item"
+                        title={path}
+                        onClick={() => void openRecent(path)}
+                      >
                         {baseName(path)}
                       </button>
                       <button
@@ -635,12 +1119,12 @@ export default function App() {
               </div>
             )}
           </div>
-        ) : view === "compare" && translatedDoc ? (
+        ) : activeTab?.view === "compare" && activeTab.originalDoc && activeTab.translatedDoc ? (
           <div className="compare">
             <div className="compare-pane">
               <span className="pane-tag">原文</span>
               <PdfPane
-                doc={originalDoc}
+                doc={activeTab.originalDoc}
                 scale={scale}
                 scrollRef={originalScrollRef}
                 registerRef={registerOriginalRef}
@@ -652,7 +1136,7 @@ export default function App() {
             <div className="compare-pane">
               <span className="pane-tag">译文</span>
               <PdfPane
-                doc={translatedDoc}
+                doc={activeTab.translatedDoc}
                 scale={scale}
                 scrollRef={translatedScrollRef}
                 registerRef={registerTranslatedRef}
@@ -679,7 +1163,7 @@ export default function App() {
             setSettingsOpen(false);
             refreshSyncSetting();
           }}
-          sourceLanguage={originalDoc ? paperInfo?.source_language : undefined}
+          sourceLanguage={activeTab?.originalDoc ? activeTab.paperInfo?.source_language : undefined}
         />
       )}
     </div>

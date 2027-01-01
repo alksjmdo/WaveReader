@@ -1,0 +1,656 @@
+// @vitest-environment jsdom
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { invoke } from "@tauri-apps/api/core";
+import { listen } from "@tauri-apps/api/event";
+import { getCurrentWebview } from "@tauri-apps/api/webview";
+import type { PDFDocumentProxy } from "pdfjs-dist";
+import App from "./App";
+import { loadPdfFromBase64 } from "./lib/pdf";
+import type { PaperInfo } from "./lib/paper";
+import type { CacheStatus, TranslationResult } from "./lib/translation";
+
+vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn() }));
+vi.mock("@tauri-apps/api/event", () => ({ listen: vi.fn() }));
+vi.mock("@tauri-apps/api/webview", () => ({ getCurrentWebview: vi.fn() }));
+vi.mock("./lib/pdf", () => ({ loadPdfFromBase64: vi.fn() }));
+
+const RECENT_KEY = "wavreader.recent";
+
+type DragPayload =
+  | { type: "enter" | "over" | "leave" }
+  | { type: "drop"; paths: string[] };
+
+type DragHandler = (event: { payload: DragPayload }) => void;
+type ProgressListener = (event: {
+  payload: { done: number; total: number; message: string };
+}) => void;
+
+interface SettingsFixture {
+  engine: string;
+  target_language: string;
+  sync_scroll: boolean;
+  has_deepl_key: boolean;
+  llm_base_url: string;
+  llm_model: string;
+  has_llm_key: boolean;
+}
+
+interface CreatedPdfTask {
+  base64: string;
+  destroy: ReturnType<typeof vi.fn>;
+  promise: Promise<PDFDocumentProxy>;
+}
+
+interface BackendOptions {
+  pick?: () => string[] | Promise<string[]>;
+  readPdf?: (path: string) => string | Promise<string>;
+  openPaper?: (path: string) => PaperInfo | Promise<PaperInfo>;
+  cacheStatus?: (path: string) => CacheStatus | Promise<CacheStatus>;
+  generate?: (path: string, source: string | null) => Promise<TranslationResult>;
+  exportTranslated?: (path: string, translatedPath: string) => Promise<string | null>;
+}
+
+const invokeMock = vi.mocked(invoke);
+const pdfLoadMock = vi.mocked(loadPdfFromBase64);
+
+let backend: BackendOptions = {};
+let createdTasks: CreatedPdfTask[] = [];
+let dragHandler: DragHandler | null = null;
+const progressListeners: ProgressListener[] = [];
+
+function settingsView(): SettingsFixture {
+  return {
+    engine: "deepl",
+    target_language: "zh-CN",
+    sync_scroll: false,
+    has_deepl_key: false,
+    llm_base_url: "",
+    llm_model: "",
+    has_llm_key: false,
+  };
+}
+
+function defaultPaperInfo(): PaperInfo {
+  return {
+    page_count: 3,
+    text_extractable: true,
+    source_language: "en",
+    pages: [
+      { page_index: 0, text_block_count: 2 },
+      { page_index: 1, text_block_count: 2 },
+      { page_index: 2, text_block_count: 1 },
+    ],
+  };
+}
+
+function makeFakeDoc(label: string): PDFDocumentProxy {
+  const page = {
+    getViewport: ({ scale }: { scale: number }) => ({
+      width: 100 * scale,
+      height: 150 * scale,
+    }),
+    render: () => ({ promise: Promise.resolve(), cancel: () => {} }),
+  };
+  return {
+    numPages: 3,
+    label,
+    getPage: vi.fn(() => Promise.resolve(page)),
+  } as unknown as PDFDocumentProxy;
+}
+
+function deferred<T>() {
+  let resolve!: (value: T) => void;
+  let reject!: (reason?: unknown) => void;
+  const promise = new Promise<T>((res, rej) => {
+    resolve = res;
+    reject = rej;
+  });
+  return { promise, resolve, reject };
+}
+
+function setupBackend(options: BackendOptions = {}) {
+  backend = { ...options };
+  (
+    invokeMock as unknown as {
+      mockImplementation: (fn: (command: string, args?: unknown) => unknown) => void;
+    }
+  ).mockImplementation((command: string, args?: unknown) => {
+    const input = (args ?? {}) as Record<string, unknown>;
+    switch (command) {
+      case "get_settings":
+        return Promise.resolve(settingsView());
+      case "read_pdf": {
+        const path = String(input.path);
+        return Promise.resolve().then(() =>
+          backend.readPdf ? backend.readPdf(path) : `pdf:${path}`,
+        );
+      }
+      case "open_paper": {
+        const path = String(input.path);
+        return Promise.resolve().then(() =>
+          backend.openPaper ? backend.openPaper(path) : defaultPaperInfo(),
+        );
+      }
+      case "translated_cache_status": {
+        const path = String(input.path);
+        return Promise.resolve().then(() =>
+          backend.cacheStatus
+            ? backend.cacheStatus(path)
+            : { cached: false, translated_path: null, needs_rebuild: false },
+        );
+      }
+      case "pick_pdfs":
+        return Promise.resolve().then(() => (backend.pick ? backend.pick() : []));
+      case "generate_translation": {
+        const path = String(input.path);
+        const source =
+          input.source === null || input.source === undefined ? null : String(input.source);
+        if (!backend.generate) throw new Error("unexpected generate_translation");
+        return backend.generate(path, source);
+      }
+      case "export_translated_paper": {
+        const path = String(input.path);
+        const translatedPath = String(input.translatedPath);
+        if (!backend.exportTranslated) throw new Error("unexpected export_translated_paper");
+        return backend.exportTranslated(path, translatedPath);
+      }
+      default:
+        throw new Error(`unexpected invoke ${command}`);
+    }
+  });
+}
+
+beforeEach(() => {
+  localStorage.clear();
+  invokeMock.mockReset();
+  setupBackend();
+  progressListeners.length = 0;
+  vi.mocked(listen).mockReset();
+  (
+    vi.mocked(listen) as unknown as {
+      mockImplementation: (fn: unknown) => void;
+    }
+  ).mockImplementation((_event: string, handler: ProgressListener) => {
+    progressListeners.push(handler);
+    return Promise.resolve(() => {
+      const index = progressListeners.indexOf(handler);
+      if (index >= 0) progressListeners.splice(index, 1);
+    });
+  });
+  dragHandler = null;
+  vi.mocked(getCurrentWebview).mockReset();
+  (
+    vi.mocked(getCurrentWebview) as unknown as {
+      mockImplementation: (fn: unknown) => void;
+    }
+  ).mockImplementation(() => ({
+    onDragDropEvent: (handler: DragHandler) => {
+      dragHandler = handler;
+      return Promise.resolve(() => {
+        if (dragHandler === handler) dragHandler = null;
+      });
+    },
+  }));
+  createdTasks = [];
+  pdfLoadMock.mockReset();
+  pdfLoadMock.mockImplementation((base64: string) => {
+    const destroy = vi.fn(() => Promise.resolve());
+    const task: CreatedPdfTask = {
+      base64,
+      destroy,
+      promise: Promise.resolve(makeFakeDoc(base64)),
+    };
+    createdTasks.push(task);
+    return task as unknown as ReturnType<typeof loadPdfFromBase64>;
+  });
+  Element.prototype.scrollIntoView = vi.fn();
+});
+
+afterEach(() => {
+  cleanup();
+});
+
+async function renderApp() {
+  const utils = render(<App />);
+  await waitFor(() => expect(dragHandler).not.toBeNull());
+  return utils;
+}
+
+function dropFiles(paths: string[]) {
+  if (!dragHandler) throw new Error("drag handler not registered");
+  act(() => {
+    dragHandler!({ payload: { type: "drop", paths } });
+  });
+}
+
+function toolbarButton(name: string): HTMLElement {
+  const toolbar = document.querySelector(".toolbar");
+  if (!toolbar) throw new Error("toolbar not found");
+  return within(toolbar as HTMLElement).getByRole("button", { name });
+}
+
+function tabFileNames(): string[] {
+  return screen
+    .queryAllByRole("tab")
+    .map((tab) => tab.querySelector(".tab-name")?.textContent ?? "");
+}
+
+function tabForFile(fileName: string): HTMLElement {
+  const tab = screen
+    .getAllByRole("tab")
+    .find((element) => within(element).queryByText(fileName) !== null);
+  if (!tab) throw new Error(`tab not found: ${fileName}`);
+  return tab;
+}
+
+describe("App multi-tab shell", () => {
+  it("opens multiple picked PDFs as tabs in order, activates the last, and adds via Tab Bar +", async () => {
+    setupBackend({ pick: () => ["C:\\papers\\Alpha.pdf", "C:\\papers\\Beta.pdf"] });
+    await renderApp();
+
+    fireEvent.click(toolbarButton("打开 PDF"));
+    await waitFor(() => expect(tabFileNames()).toEqual(["Alpha.pdf", "Beta.pdf"]));
+    await waitFor(() => expect(createdTasks).toHaveLength(2));
+
+    expect(tabForFile("Beta.pdf").getAttribute("aria-selected")).toBe("true");
+    expect(tabForFile("Alpha.pdf").getAttribute("aria-selected")).toBe("false");
+    const readPaths = invokeMock.mock.calls
+      .filter(([command]) => command === "read_pdf")
+      .map(([, args]) => (args as { path: string }).path);
+    expect(readPaths).toEqual(["C:\\papers\\Alpha.pdf", "C:\\papers\\Beta.pdf"]);
+
+    const tabBar = document.querySelector(".tab-bar") as HTMLElement;
+    const toolbar = document.querySelector(".toolbar") as HTMLElement;
+    expect(tabBar.compareDocumentPosition(toolbar) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(within(toolbar).queryByText("Beta.pdf")).toBeNull();
+
+    backend.pick = () => ["C:\\papers\\Gamma.pdf"];
+    fireEvent.click(document.querySelector(".tab-add") as HTMLElement);
+    await waitFor(() => expect(tabFileNames()).toEqual(["Alpha.pdf", "Beta.pdf", "Gamma.pdf"]));
+    await waitFor(() => expect(createdTasks).toHaveLength(3));
+  });
+
+  it("opens all valid dropped PDFs and summarises skipped files in one global warning", async () => {
+    setupBackend({
+      readPdf: (path) => {
+        if (path.includes("bad.pdf")) return Promise.reject(new Error("无法读取文件"));
+        return `pdf:${path}`;
+      },
+    });
+    await renderApp();
+
+    dropFiles([
+      "C:\\papers\\One.pdf",
+      "C:\\notes\\notes.txt",
+      "C:\\papers\\bad.pdf",
+      "C:\\papers\\Two.pdf",
+    ]);
+    await waitFor(() => expect(tabFileNames()).toEqual(["One.pdf", "Two.pdf"]));
+    await waitFor(() => expect(createdTasks).toHaveLength(2));
+    expect(tabForFile("Two.pdf").getAttribute("aria-selected")).toBe("true");
+
+    const warning = await screen.findByText(/2 个文件无法打开：/);
+    expect(warning.textContent).toContain("notes.txt");
+    expect(warning.textContent).toContain("bad.pdf");
+    expect((warning.textContent ?? "").indexOf("notes.txt")).toBeLessThan(
+      (warning.textContent ?? "").indexOf("bad.pdf"),
+    );
+    expect(screen.queryByText("正在打开…")).toBeNull();
+
+    const banner = warning.closest(".banner") as HTMLElement;
+    fireEvent.click(within(banner).getByRole("button", { name: "关闭" }));
+    await waitFor(() => expect(screen.queryByText(/个文件无法打开：/)).toBeNull());
+  });
+
+  it("keeps existing tabs unchanged when a drop opens nothing", async () => {
+    setupBackend({
+      pick: () => ["C:\\papers\\Alpha.pdf"],
+      readPdf: (path) => {
+        if (path.includes("broken.pdf")) {
+          return Promise.reject(new Error("该文件不是有效的 PDF"));
+        }
+        return `pdf:${path}`;
+      },
+    });
+    await renderApp();
+    fireEvent.click(toolbarButton("打开 PDF"));
+    await waitFor(() => expect(tabFileNames()).toEqual(["Alpha.pdf"]));
+    await waitFor(() => expect(createdTasks).toHaveLength(1));
+    const readsBefore = invokeMock.mock.calls.filter(
+      ([command]) => command === "read_pdf",
+    ).length;
+
+    dropFiles(["C:\\notes\\readme.txt", "C:\\papers\\broken.pdf"]);
+    await screen.findByText(/2 个文件无法打开：/);
+    expect(tabFileNames()).toEqual(["Alpha.pdf"]);
+    expect(tabForFile("Alpha.pdf").getAttribute("aria-selected")).toBe("true");
+    expect(createdTasks).toHaveLength(1);
+    expect(
+      invokeMock.mock.calls.filter(([command]) => command === "read_pdf"),
+    ).toHaveLength(readsBefore + 1);
+    expect(screen.queryByText("选择 PDF")).toBeNull();
+  });
+
+  it("shows a global error when a drop in the empty state opens nothing", async () => {
+    setupBackend({
+      readPdf: () => Promise.reject(new Error("该文件不是有效的 PDF")),
+    });
+    await renderApp();
+
+    dropFiles(["C:\\notes\\readme.txt", "C:\\papers\\broken.pdf"]);
+    const alert = await screen.findByRole("alert");
+    expect(alert.textContent).toContain("2 个文件无法打开：");
+    expect(alert.textContent).toContain("broken.pdf");
+    expect(tabFileNames()).toEqual([]);
+    expect(screen.getByText("选择 PDF")).toBeTruthy();
+  });
+
+  it("shows toolbar open failures in the global error banner without adding a tab", async () => {
+    setupBackend({
+      pick: () => ["C:\\papers\\broken.pdf"],
+      readPdf: () => Promise.reject(new Error("该文件不是有效的 PDF")),
+    });
+    await renderApp();
+
+    fireEvent.click(toolbarButton("打开 PDF"));
+    const alert = await screen.findByRole("alert");
+    expect(alert.textContent).toContain("1 个文件无法打开：");
+    expect(alert.textContent).toContain("broken.pdf");
+    expect(alert.textContent).toContain("该文件不是有效的 PDF");
+    expect(tabFileNames()).toEqual([]);
+    expect(screen.getByText("选择 PDF")).toBeTruthy();
+  });
+
+  it("activates an existing tab for a duplicate path without reloading", async () => {
+    setupBackend({ pick: () => ["C:\\papers\\Alpha.pdf", "C:\\papers\\Beta.pdf"] });
+    await renderApp();
+    fireEvent.click(toolbarButton("打开 PDF"));
+    await waitFor(() => expect(tabFileNames()).toEqual(["Alpha.pdf", "Beta.pdf"]));
+    await waitFor(() => expect(createdTasks).toHaveLength(2));
+    expect(tabForFile("Beta.pdf").getAttribute("aria-selected")).toBe("true");
+
+    const readsBefore = invokeMock.mock.calls.filter(
+      ([command]) => command === "read_pdf",
+    ).length;
+    const pdfLoadsBefore = createdTasks.length;
+
+    backend.pick = () => ["c:/papers/alpha.pdf"];
+    fireEvent.click(toolbarButton("打开 PDF"));
+    await waitFor(() =>
+      expect(tabForFile("Alpha.pdf").getAttribute("aria-selected")).toBe("true"),
+    );
+    expect(tabFileNames()).toEqual(["Alpha.pdf", "Beta.pdf"]);
+    expect(
+      invokeMock.mock.calls.filter(([command]) => command === "read_pdf"),
+    ).toHaveLength(readsBefore);
+    expect(createdTasks).toHaveLength(pdfLoadsBefore);
+  });
+
+  it("restores view, page, scale, scroll positions and notices when switching tabs", async () => {
+    setupBackend({
+      pick: () => ["C:\\papers\\Alpha.pdf", "C:\\papers\\Beta.pdf"],
+      cacheStatus: (path) =>
+        path.includes("Alpha.pdf")
+          ? { cached: true, translated_path: "C:\\cache\\Alpha.pdf", needs_rebuild: false }
+          : { cached: false, translated_path: null, needs_rebuild: false },
+    });
+    await renderApp();
+    fireEvent.click(toolbarButton("打开 PDF"));
+    await waitFor(() => expect(tabFileNames()).toEqual(["Alpha.pdf", "Beta.pdf"]));
+    await waitFor(() => expect(createdTasks).toHaveLength(3));
+    await waitFor(() => expect(screen.queryByText("正在打开…")).toBeNull());
+
+    expect(screen.queryByText("已找到本地译文，可切换到“译文”查看")).toBeNull();
+
+    fireEvent.click(tabForFile("Alpha.pdf"));
+    await screen.findByText("已找到本地译文，可切换到“译文”查看");
+    expect(screen.getByRole("button", { name: "原文" }).classList.contains("active")).toBe(true);
+
+    fireEvent.click(screen.getByRole("button", { name: "对比" }));
+    await waitFor(() => expect(document.querySelectorAll(".pdf-scroll")).toHaveLength(2));
+    await new Promise((resolve) => setTimeout(resolve, 30));
+
+    const panes = () =>
+      Array.from(document.querySelectorAll(".pdf-scroll")) as HTMLDivElement[];
+    panes()[0].scrollTop = 130;
+    panes()[1].scrollTop = 260;
+
+    fireEvent.click(screen.getByRole("button", { name: "放大" }));
+    fireEvent.change(screen.getByLabelText("页码"), { target: { value: "2" } });
+    expect((screen.getByLabelText("页码") as HTMLInputElement).value).toBe("2");
+    expect(screen.getByText("115%")).toBeTruthy();
+
+    fireEvent.click(tabForFile("Beta.pdf"));
+    await waitFor(() =>
+      expect((screen.getByLabelText("页码") as HTMLInputElement).value).toBe("1"),
+    );
+    expect(screen.getByText("100%")).toBeTruthy();
+    expect(document.querySelectorAll(".pdf-scroll")).toHaveLength(1);
+    expect(screen.queryByRole("button", { name: "对比" })).toBeNull();
+    expect(screen.queryByText("已找到本地译文，可切换到“译文”查看")).toBeNull();
+
+    fireEvent.click(tabForFile("Alpha.pdf"));
+    await waitFor(() => expect(document.querySelectorAll(".pdf-scroll")).toHaveLength(2));
+    await waitFor(() => {
+      expect(panes()[0].scrollTop).toBe(130);
+      expect(panes()[1].scrollTop).toBe(260);
+    });
+    expect((screen.getByLabelText("页码") as HTMLInputElement).value).toBe("2");
+    expect(screen.getByText("115%")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "对比" }).classList.contains("active")).toBe(true);
+    expect(screen.getByText("已找到本地译文，可切换到“译文”查看")).toBeTruthy();
+  });
+
+  it("closes tabs using right-then-left neighbours, destroys PDF tasks, and returns to empty state", async () => {
+    setupBackend({
+      pick: () => ["C:\\papers\\A.pdf", "C:\\papers\\B.pdf", "C:\\papers\\C.pdf"],
+      cacheStatus: (path) =>
+        path.includes("B.pdf")
+          ? { cached: true, translated_path: "C:\\cache\\B.pdf", needs_rebuild: false }
+          : { cached: false, translated_path: null, needs_rebuild: false },
+    });
+    await renderApp();
+    fireEvent.click(toolbarButton("打开 PDF"));
+    await waitFor(() => expect(tabFileNames()).toEqual(["A.pdf", "B.pdf", "C.pdf"]));
+    await waitFor(() => expect(createdTasks).toHaveLength(4));
+    expect(tabForFile("C.pdf").getAttribute("aria-selected")).toBe("true");
+
+    fireEvent.click(tabForFile("B.pdf"));
+    await screen.findByText("已找到本地译文，可切换到“译文”查看");
+    fireEvent.click(screen.getByRole("button", { name: "关闭 B.pdf" }));
+    await waitFor(() => expect(tabFileNames()).toEqual(["A.pdf", "C.pdf"]));
+    expect(tabForFile("C.pdf").getAttribute("aria-selected")).toBe("true");
+
+    const bTasks = createdTasks.filter((task) => task.base64.includes("B.pdf"));
+    expect(bTasks).toHaveLength(2);
+    for (const task of bTasks) expect(task.destroy).toHaveBeenCalled();
+    for (const task of createdTasks.filter((item) => !item.base64.includes("B.pdf"))) {
+      expect(task.destroy).not.toHaveBeenCalled();
+    }
+
+    fireEvent.click(screen.getByRole("button", { name: "关闭 C.pdf" }));
+    await waitFor(() => expect(tabFileNames()).toEqual(["A.pdf"]));
+    expect(tabForFile("A.pdf").getAttribute("aria-selected")).toBe("true");
+
+    fireEvent.click(toolbarButton("关闭"));
+    await waitFor(() => expect(tabFileNames()).toEqual([]));
+    expect(document.querySelector(".tab-bar")).toBeNull();
+    expect(screen.getByText("WaveReader")).toBeTruthy();
+    expect(screen.getByText("选择 PDF")).toBeTruthy();
+    for (const task of createdTasks.filter((item) => item.base64.includes("A.pdf"))) {
+      expect(task.destroy).toHaveBeenCalled();
+    }
+  });
+
+  it("ignores a late read_pdf result after closing a loading tab", async () => {
+    const read = deferred<string>();
+    setupBackend({
+      pick: () => ["C:\\papers\\Alpha.pdf"],
+      readPdf: () => read.promise,
+    });
+    await renderApp();
+    fireEvent.click(toolbarButton("打开 PDF"));
+    await waitFor(() => expect(tabFileNames()).toEqual(["Alpha.pdf"]));
+    await waitFor(() =>
+      expect(
+        invokeMock.mock.calls.filter(([command]) => command === "read_pdf"),
+      ).toHaveLength(1),
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: "关闭 Alpha.pdf" }));
+    await waitFor(() => expect(tabFileNames()).toEqual([]));
+
+    await act(async () => {
+      read.resolve("pdf:late");
+      await Promise.resolve();
+    });
+    expect(tabFileNames()).toEqual([]);
+    expect(createdTasks).toHaveLength(0);
+    expect(screen.getByText("选择 PDF")).toBeTruthy();
+  });
+
+  it("ignores late paper analysis and translated loading for a closed tab", async () => {
+    const paper = deferred<PaperInfo>();
+    const translatedRead = deferred<string>();
+    setupBackend({
+      pick: () => ["C:\\papers\\Alpha.pdf"],
+      openPaper: () => paper.promise,
+      cacheStatus: () => ({
+        cached: true,
+        translated_path: "C:\\cache\\Alpha.pdf",
+        needs_rebuild: false,
+      }),
+      readPdf: (path) => (path.includes("cache") ? translatedRead.promise : `pdf:${path}`),
+    });
+    await renderApp();
+    fireEvent.click(toolbarButton("打开 PDF"));
+    await waitFor(() => expect(tabFileNames()).toEqual(["Alpha.pdf"]));
+    await waitFor(() => expect(document.querySelector(".pdf-scroll")).not.toBeNull());
+    await waitFor(() =>
+      expect(
+        invokeMock.mock.calls.some(
+          ([command, args]) =>
+            command === "read_pdf" &&
+            (args as { path: string }).path.includes("cache"),
+        ),
+      ).toBe(true),
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: "关闭 Alpha.pdf" }));
+    await waitFor(() => expect(tabFileNames()).toEqual([]));
+
+    await act(async () => {
+      translatedRead.resolve("pdf:cache");
+      paper.resolve(defaultPaperInfo());
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(tabFileNames()).toEqual([]);
+    expect(createdTasks).toHaveLength(1);
+    expect(screen.getByText("选择 PDF")).toBeTruthy();
+  });
+
+  it("closes the active tab with Ctrl+W, but ignores it while the tab is generating", async () => {
+    const generation = deferred<TranslationResult>();
+    setupBackend({
+      pick: () => ["C:\\papers\\Alpha.pdf", "C:\\papers\\Beta.pdf"],
+      generate: () => generation.promise,
+    });
+    await renderApp();
+    fireEvent.click(toolbarButton("打开 PDF"));
+    await waitFor(() => expect(tabFileNames()).toEqual(["Alpha.pdf", "Beta.pdf"]));
+    await waitFor(() => expect(screen.queryByText("正在打开…")).toBeNull());
+
+    const firstKey = new KeyboardEvent("keydown", {
+      key: "w",
+      ctrlKey: true,
+      bubbles: true,
+      cancelable: true,
+    });
+    act(() => {
+      window.dispatchEvent(firstKey);
+    });
+    expect(firstKey.defaultPrevented).toBe(true);
+    await waitFor(() => expect(tabFileNames()).toEqual(["Alpha.pdf"]));
+
+    await waitFor(() =>
+      expect((toolbarButton("生成译文") as HTMLButtonElement).disabled).toBe(false),
+    );
+    fireEvent.click(toolbarButton("生成译文"));
+    await waitFor(() => {
+      const close = screen.getByRole("button", {
+        name: "关闭 Alpha.pdf",
+      }) as HTMLButtonElement;
+      expect(close.disabled).toBe(true);
+      expect(close.getAttribute("title")).toBe("生成中…");
+    });
+    expect(within(tabForFile("Alpha.pdf")).getByTitle("生成中")).toBeTruthy();
+    expect((toolbarButton("关闭") as HTMLButtonElement).disabled).toBe(true);
+
+    const guardedKey = new KeyboardEvent("keydown", {
+      key: "w",
+      ctrlKey: true,
+      bubbles: true,
+      cancelable: true,
+    });
+    act(() => {
+      window.dispatchEvent(guardedKey);
+    });
+    expect(guardedKey.defaultPrevented).toBe(true);
+    expect(tabFileNames()).toEqual(["Alpha.pdf"]);
+
+    await act(async () => {
+      generation.resolve({
+        translated_path: null,
+        page_count: 3,
+        total_blocks: 1,
+        translated_blocks: 0,
+        cached_blocks: 0,
+        clipped_blocks: 0,
+        failures: [{ page_index: 0, text: "x", error: "boom" }],
+        complete: false,
+      });
+      await Promise.resolve();
+    });
+    await screen.findByText("有 1 段翻译失败，可再次点击“生成译文”重试（已完成段落不会重复请求）");
+
+    const finalKey = new KeyboardEvent("keydown", {
+      key: "w",
+      ctrlKey: true,
+      bubbles: true,
+      cancelable: true,
+    });
+    act(() => {
+      window.dispatchEvent(finalKey);
+    });
+    expect(finalKey.defaultPrevented).toBe(true);
+    await waitFor(() => expect(tabFileNames()).toEqual([]));
+    expect(screen.getByText("选择 PDF")).toBeTruthy();
+  });
+
+  it("opens a new tab from the recent list", async () => {
+    localStorage.setItem(
+      RECENT_KEY,
+      JSON.stringify(["C:\\papers\\Alpha.pdf", "C:\\papers\\Beta.pdf"]),
+    );
+    setupBackend();
+    await renderApp();
+
+    expect(screen.getByText("最近打开")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Alpha.pdf" }));
+    await waitFor(() => expect(tabFileNames()).toEqual(["Alpha.pdf"]));
+    await waitFor(() => expect(createdTasks).toHaveLength(1));
+    expect(screen.queryByText("最近打开")).toBeNull();
+
+    fireEvent.click(screen.getByRole("button", { name: "关闭 Alpha.pdf" }));
+    await waitFor(() => expect(screen.getByText("最近打开")).toBeTruthy());
+    const recentNames = Array.from(document.querySelectorAll(".recent-item")).map(
+      (element) => element.textContent,
+    );
+    expect(recentNames[0]).toBe("Alpha.pdf");
+
+    fireEvent.click(screen.getByRole("button", { name: "Beta.pdf" }));
+    await waitFor(() => expect(tabFileNames()).toEqual(["Beta.pdf"]));
+  });
+});

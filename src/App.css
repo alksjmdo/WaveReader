@@ -29,6 +29,130 @@ body {
   height: 100%;
 }
 
+/* ---- Tab Bar ---- */
+.tab-bar {
+  display: flex;
+  align-items: flex-end;
+  gap: 6px;
+  padding: 6px 10px 0;
+  background: #e3e8f0;
+  border-bottom: 1px solid #cfd6e2;
+  flex: 0 0 auto;
+  min-height: 38px;
+  overflow: hidden;
+}
+
+.tab-list {
+  display: flex;
+  align-items: flex-end;
+  gap: 4px;
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow-x: auto;
+  overflow-y: hidden;
+  scrollbar-width: thin;
+}
+
+.tab {
+  display: flex;
+  align-items: center;
+  flex: 0 0 auto;
+  min-width: 96px;
+  max-width: 220px;
+  height: 32px;
+  border: 1px solid #cfd6e2;
+  border-bottom: none;
+  border-radius: 8px 8px 0 0;
+  background: #f4f6fa;
+  color: #4a5464;
+  overflow: hidden;
+}
+
+.tab.active {
+  background: #ffffff;
+  color: #1f2430;
+  border-color: #b9c3d3;
+}
+
+.tab-select {
+  flex: 1 1 auto;
+  min-width: 0;
+  height: 100%;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  border: none;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  padding: 0 8px;
+  cursor: pointer;
+  text-align: left;
+}
+
+.tab-name {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.tab-generating {
+  flex: 0 0 auto;
+  font-size: 11px;
+  color: #1f4fbf;
+  white-space: nowrap;
+}
+
+.tab-close {
+  flex: 0 0 auto;
+  border: none;
+  background: transparent;
+  color: #7b8494;
+  font-size: 16px;
+  line-height: 1;
+  height: 100%;
+  padding: 0 8px;
+  cursor: pointer;
+}
+
+.tab-close:hover:not(:disabled) {
+  color: #d14343;
+  background: rgba(16, 24, 40, 0.06);
+}
+
+.tab-close:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+.tab-add {
+  flex: 0 0 auto;
+  align-self: flex-end;
+  margin-bottom: 4px;
+  width: 28px;
+  height: 28px;
+  border: 1px solid transparent;
+  border-radius: 8px;
+  background: transparent;
+  color: #3a4353;
+  font-size: 18px;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.tab-add:hover {
+  background: rgba(16, 24, 40, 0.08);
+}
+
+.tab-select:focus-visible,
+.tab-close:focus-visible,
+.tab-add:focus-visible {
+  outline: 2px solid #3b6ef5;
+  outline-offset: 1px;
+}
+
 /* ---- Toolbar ---- */
 .toolbar {
   display: flex;
@@ -40,16 +164,6 @@ body {
   box-shadow: 0 1px 2px rgba(16, 24, 40, 0.04);
   flex: 0 0 auto;
   min-height: 52px;
-}
-
-.file-name {
-  flex: 1 1 auto;
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  font-weight: 600;
-  color: #384152;
 }
 
 .paper-badge {
@@ -214,6 +328,12 @@ body {
   background: #e8f6ee;
   color: #1f7a45;
   border-bottom: 1px solid #bfe5cd;
+}
+
+.banner.warning {
+  background: #fdf3e3;
+  color: #8a5510;
+  border-bottom: 1px solid #f0d9ad;
 }
 
 .banner-close {
