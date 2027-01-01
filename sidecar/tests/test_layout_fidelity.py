@@ -16,8 +16,14 @@ def _raw_blocks(page):
 def test_same_baseline_heading_number_and_title_merge_into_one_line():
     doc = fitz.open()
     page = doc.new_page(width=595, height=842)
-    page.insert_text(fitz.Point(72, 100), "2", fontsize=17.2, fontname="helv")
-    page.insert_text(fitz.Point(110, 100), "Related Works", fontsize=17.2, fontname="helv")
+    heading_size = 17.2
+    page.insert_text(fitz.Point(72, 100), "2", fontsize=heading_size, fontname="helv")
+    title_x = (
+        72
+        + fitz.get_text_length("2", fontname="helv", fontsize=heading_size)
+        + heading_size
+    )
+    page.insert_text(fitz.Point(title_x, 100), "Related Works", fontsize=heading_size, fontname="helv")
     page.insert_text(fitz.Point(72, 140), "4.1", fontsize=12, fontname="helv")
     page.insert_text(fitz.Point(100, 140), "Classification on ImageNet", fontsize=12, fontname="helv")
 
@@ -86,6 +92,76 @@ def test_same_baseline_table_cells_become_separate_blocks_with_own_x_ranges():
         assert "\n" not in block.text
     assert header_blocks[0].bbox[2] < columns[1][0]
     assert all(block.bbox[0] >= columns[1][0] for block in header_blocks[1:])
+    doc.close()
+
+
+def test_table_header_cells_with_1_2_to_1_27_font_size_gaps_split_into_blocks():
+    headers = [
+        "Architecture",
+        "Parameters",
+        "FLOPs",
+        "Top-1 Error (%)",
+        "Top-5 Error (%)",
+    ]
+    gap_factors = [1.2, 1.23, 1.25, 1.27]
+    font_size = 8.0
+    doc = fitz.open()
+    page = doc.new_page(width=595, height=842)
+    x = 72.0
+    for index, header in enumerate(headers):
+        page.insert_text(
+            fitz.Point(x, 177), header, fontsize=font_size, fontname="helv"
+        )
+        x += fitz.get_text_length(header, fontname="helv", fontsize=font_size)
+        if index < len(gap_factors):
+            x += gap_factors[index] * font_size
+
+    raw_blocks = _raw_blocks(page)
+    assert len(raw_blocks) == 1
+    raw_lines = raw_blocks[0]["lines"]
+    assert len(raw_lines) == len(headers)
+    raw_gap_factors = [
+        (next_line["bbox"][0] - line["bbox"][2]) / font_size
+        for line, next_line in zip(raw_lines, raw_lines[1:])
+    ]
+    assert raw_gap_factors == pytest.approx(gap_factors, abs=0.01)
+
+    blocks = page_text_blocks(page)
+
+    assert [block.text for block in blocks] == headers
+    for block, raw_line in zip(blocks, raw_lines):
+        assert block.bbox == pytest.approx(tuple(raw_line["bbox"]))
+        assert block.redact_bboxes == (block.bbox,)
+        assert "\n" not in block.text
+    doc.close()
+
+
+def test_section_number_and_title_with_one_font_size_gap_still_merge():
+    font_size = 12.0
+    doc = fitz.open()
+    page = doc.new_page(width=595, height=842)
+    page.insert_text(fitz.Point(72, 140), "4.1", fontsize=font_size, fontname="helv")
+    title_x = (
+        72
+        + fitz.get_text_length("4.1", fontname="helv", fontsize=font_size)
+        + font_size
+    )
+    page.insert_text(
+        fitz.Point(title_x, 140),
+        "Classification on ImageNet",
+        fontsize=font_size,
+        fontname="helv",
+    )
+
+    raw_lines = _raw_blocks(page)[0]["lines"]
+    assert len(raw_lines) == 2
+    gap = raw_lines[1]["bbox"][0] - raw_lines[0]["bbox"][2]
+    assert gap == pytest.approx(font_size, abs=0.01)
+
+    blocks = page_text_blocks(page)
+
+    assert [block.text for block in blocks] == ["4.1 Classification on ImageNet"]
+    assert "\n" not in blocks[0].text
     doc.close()
 
 
