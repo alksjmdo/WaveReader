@@ -69,13 +69,25 @@ def _dispatch(
         engine = params.get("engine", "deepl")
         key = params.get("key")
         model_dir = params.get("model_dir")
+        base_url = params.get("base_url")
+        model = params.get("model")
         if not isinstance(engine, str):
             raise RpcError(INVALID_PARAMS, "engine 必须是字符串")
         if not isinstance(key, str):
             raise RpcError(INVALID_PARAMS, "缺少 key 参数")
         if model_dir is not None and not isinstance(model_dir, str):
             raise RpcError(INVALID_PARAMS, "model_dir 必须是字符串")
-        return facade.test_connection(engine, key, model_dir=model_dir)
+        if base_url is not None and not isinstance(base_url, str):
+            raise RpcError(INVALID_PARAMS, "base_url 必须是字符串")
+        if model is not None and not isinstance(model, str):
+            raise RpcError(INVALID_PARAMS, "model 必须是字符串")
+        return facade.test_connection(
+            engine,
+            key,
+            model_dir=model_dir,
+            base_url=base_url or "",
+            model=model or "",
+        )
     if method == "ensure_argos_model":
         archive = _require_string(params, "archive")
         model_dir = _require_string(params, "model_dir")

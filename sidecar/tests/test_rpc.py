@@ -1,3 +1,4 @@
+import wavreader_sidecar.facade as facade_module
 from wavreader_sidecar import CoreFacade
 from wavreader_sidecar.engines import StubEngine
 from wavreader_sidecar.rpc import handle_request
@@ -89,6 +90,80 @@ def test_rpc_argos_connection_reports_model_version(fake_argos_model):
 
     assert response["result"]["ok"] is True
     assert "1.9" in response["result"]["detail"]
+
+
+def test_rpc_llm_connection_passes_unsaved_settings(monkeypatch):
+    captured = {}
+
+    def fake_create_engine(name, key="", model_dir=None, base_url="", model=""):
+        captured.update(
+            name=name,
+            key=key,
+            model_dir=model_dir,
+            base_url=base_url,
+            model=model,
+        )
+        return StubEngine()
+
+    monkeypatch.setattr(facade_module, "create_engine", fake_create_engine)
+
+    response = handle_request(
+        CoreFacade(),
+        {
+            "jsonrpc": "2.0",
+            "id": 13,
+            "method": "test_connection",
+            "params": {
+                "engine": "llm",
+                "key": "",
+                "base_url": "http://localhost:11434/v1",
+                "model": "llama3",
+            },
+        },
+    )
+
+    assert response["result"]["ok"] is True
+    assert captured == {
+        "name": "llm",
+        "key": "",
+        "model_dir": None,
+        "base_url": "http://localhost:11434/v1",
+        "model": "llama3",
+    }
+
+
+def test_rpc_llm_connection_reports_missing_base_url():
+    response = handle_request(
+        CoreFacade(),
+        {
+            "jsonrpc": "2.0",
+            "id": 14,
+            "method": "test_connection",
+            "params": {
+                "engine": "llm",
+                "key": "",
+                "base_url": "",
+                "model": "gpt-4o-mini",
+            },
+        },
+    )
+
+    assert response["result"]["ok"] is False
+    assert "Base URL" in response["result"]["detail"]
+
+
+def test_rpc_connection_rejects_non_string_base_url():
+    response = handle_request(
+        CoreFacade(),
+        {
+            "jsonrpc": "2.0",
+            "id": 15,
+            "method": "test_connection",
+            "params": {"engine": "llm", "key": "", "base_url": 5, "model": "m"},
+        },
+    )
+
+    assert response["error"]["code"] == -32602
 
 
 def test_rpc_unknown_method_reports_error(facade):

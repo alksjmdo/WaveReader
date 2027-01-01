@@ -5,6 +5,9 @@ export interface SettingsView {
   target_language: string;
   sync_scroll: boolean;
   has_deepl_key: boolean;
+  llm_base_url: string;
+  llm_model: string;
+  has_llm_key: boolean;
 }
 
 export interface ConnectionResult {
@@ -17,6 +20,9 @@ export interface SaveSettingsInput {
   target_language: string;
   sync_scroll: boolean;
   deepl_key?: string;
+  llm_base_url?: string;
+  llm_model?: string;
+  llm_key?: string;
 }
 
 export function getSettings(): Promise<SettingsView> {
@@ -31,12 +37,20 @@ export function clearDeeplKey(): Promise<void> {
   return invoke<void>("clear_deepl_key");
 }
 
+export function clearLlmKey(): Promise<void> {
+  return invoke<void>("clear_llm_key");
+}
+
 export function testEngineConnection(
   engine: string,
   key?: string,
+  baseUrl?: string,
+  model?: string,
 ): Promise<ConnectionResult> {
   return invoke<ConnectionResult>("test_engine_connection", {
     engine,
     key: key && key.trim() ? key.trim() : null,
+    baseUrl: baseUrl && baseUrl.trim() ? baseUrl.trim() : null,
+    model: model && model.trim() ? model.trim() : null,
   });
 }

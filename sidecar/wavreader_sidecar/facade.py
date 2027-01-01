@@ -30,13 +30,24 @@ class CoreFacade:
         return ensure_argos_model(archive, model_dir)
 
     def test_connection(
-        self, engine: str, key: str, model_dir: Optional[str] = None
+        self,
+        engine: str,
+        key: str,
+        model_dir: Optional[str] = None,
+        base_url: str = "",
+        model: str = "",
     ) -> ConnectionResult:
         try:
             if self._engine is not None:
                 target = self._engine
             else:
-                target = create_engine(engine, key, model_dir=model_dir)
+                target = create_engine(
+                    engine,
+                    key,
+                    model_dir=model_dir,
+                    base_url=base_url,
+                    model=model,
+                )
             return target.test_connection()
         except (DeepLError, ArgosError, LLMError) as exc:
             return ConnectionResult(False, str(exc))
